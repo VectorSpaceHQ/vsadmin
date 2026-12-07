@@ -12,7 +12,7 @@
 #   ansible-playbook -i hosts playbooks/idle-logout.yml --limit renzo -e idle_logout_hours=0
 
 - name: Deploy idle-session auto-logout
-  hosts: computer-lab
+  hosts: computer-lab, lasers, projectors
   become: true
   become_method: su
 
