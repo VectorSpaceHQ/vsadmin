@@ -1,0 +1,11 @@
+[Unit]
+Description=AXYZ desktop shortcut for LDAP users (this machine only)
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/axyz-desktop-shortcut start
+ExecStop=/usr/local/bin/axyz-desktop-shortcut stop
+
+[Install]
+WantedBy=default.target

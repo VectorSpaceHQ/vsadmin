@@ -1,0 +1,33 @@
+#!/bin/bash
+# axyz-desktop-shortcut start|stop
+# Puts a "Launch AXYZ" icon on the Desktop of LDAP users while they are logged in
+# on this machine. LDAP homes are NFS-shared by every lab machine, so the icon is
+# created at login and removed at logout rather than left in place.
+[ "$(id -u)" -ge 1000 ] || exit 0
+grep -q "^$(id -un):" /etc/passwd && exit 0     # local account (e.g. vectorspace): skip
+DESK="$HOME/Desktop"
+F="$DESK/axyz-cnc.desktop"
+case "$1" in
+  start)
+    [ -d "$HOME" ] || exit 0
+    mkdir -p "$DESK"
+    # never overwrite a file of the same name that the user made themselves
+    [ -e "$F" ] && ! grep -q '^X-VS-Managed=axyz-shortcut' "$F" && exit 0
+    cat > "$F" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Launch AXYZ
+Comment=Start LinuxCNC for the AXYZ router
+Exec=/usr/local/bin/cnc-launch
+Icon=linuxcncicon
+Terminal=false
+Categories=Utility;
+X-VS-Managed=axyz-shortcut
+EOF
+    chmod 755 "$F"
+    ;;
+  stop)
+    [ -f "$F" ] && grep -q '^X-VS-Managed=axyz-shortcut' "$F" && rm -f "$F"
+    ;;
+esac
+exit 0
