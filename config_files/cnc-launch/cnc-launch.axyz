@@ -1,0 +1,36 @@
+#!/bin/bash
+umask 002
+INI=/opt/cnc_configs/linuxcnc/configs/axyz_qtdragon/axyz.ini
+SHARED_PREF=/opt/cnc_configs/linuxcnc/configs/axyz_qtdragon/qtdragon.pref
+[ -f "$SHARED_PREF" ] && cp -f "$SHARED_PREF" ~/qtdragon.pref
+
+# Pulsing "please wait" window. Closed by stop_progress, or by its own timer.
+PROG_PID=""
+progress() {
+  sleep 120 | zenity --progress --pulsate --no-cancel --title="AXYZ CNC" --text="$1" >/dev/null 2>&1 &
+  PROG_PID=$!
+}
+stop_progress() {
+  [ -n "$PROG_PID" ] && kill "$PROG_PID" 2>/dev/null
+  PROG_PID=""
+}
+
+PID=$(pgrep -x milltask || pgrep -x rtapi_app || pgrep -x linuxcncsvr)
+if [ -n "$PID" ] || [ -e /tmp/linuxcnc.lock ]; then
+  OWNER=$(ps -o user= -p "$(echo "$PID" | head -1)" 2>/dev/null)
+  zenity --question --text="LinuxCNC is already running (user: ${OWNER:-unknown}).\nStop it and start yours?\n\nNote: stopping the other session and starting yours can take up to 1 minute. Please wait." || exit 0
+  progress "Stopping the other LinuxCNC session...\nThis can take up to 1 minute. Please wait."
+  if ! sudo -n /usr/local/sbin/linuxcnc-reset; then
+    stop_progress
+    zenity --error --text="Couldn't stop the other LinuxCNC session (no permission).\nAsk an admin to check that you're in the members group."
+    exit 1
+  fi
+  stop_progress
+fi
+
+# Startup takes a while too: keep a window up until the new session's milltask
+# appears (give up after 90 s), then give the LinuxCNC screen a moment to open.
+progress "Starting LinuxCNC...\nThe LinuxCNC window will open shortly."
+WATCH_PID=$PROG_PID
+( for i in $(seq 90); do pgrep -x milltask >/dev/null && break; sleep 1; done; sleep 4; kill "$WATCH_PID" 2>/dev/null ) >/dev/null 2>&1 &
+exec linuxcnc "$INI"
