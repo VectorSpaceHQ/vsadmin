@@ -4,6 +4,13 @@
   ignore_errors: true
   tasks:
 
+  # Lab desktops: LDAP admins may use any power action; other users may reboot
+  # but not power off, halt, suspend or hibernate. Members must be allowed
+  # reboot explicitly, AND reboot-multiple-sessions: systemd-logind asks for
+  # reboot-multiple-sessions whenever any OTHER user has a login session open
+  # (e.g. someone logged in on tty1 or an ssh session), so denying it made the
+  # desktop's Restart button fail for members whenever another user was logged
+  # in. Kept to ES5 syntax (polkit 126 uses Duktape): no let/const/arrows.
   - name: Install lab polkit power restrictions
     copy:
       dest: /etc/polkit-1/rules.d/49-lab-power.rules
@@ -11,25 +18,40 @@
       group: root
       mode: '0644'
       content: |
+        // Managed by ansible (xfce.yml).
+        // Lab desktops: admins may do any power action; members may reboot
+        // (also with other users' sessions open) but not shut down, halt,
+        // suspend or hibernate.
         polkit.addRule(function(action, subject) {
-  
-            if (action.id == "org.freedesktop.login1.lock-sessions") {
+            var id = action.id;
+            var admin = subject.isInGroup("sudo") || subject.isInGroup("admins");
+
+            if (id == "org.freedesktop.login1.lock-sessions") {
                 return polkit.Result.YES;
             }
-  
-            if (
-                action.id.startsWith("org.freedesktop.login1.power-off") ||
-                action.id.startsWith("org.freedesktop.login1.reboot") ||
-                action.id.startsWith("org.freedesktop.login1.halt") ||
-                action.id.startsWith("org.freedesktop.login1.suspend") ||
-                action.id.startsWith("org.freedesktop.login1.hibernate")
-            ) {
-                if (subject.isInGroup("sudo") || subject.isInGroup("admins")) {
+
+            // Reboot from an active local session, including when logind asks
+            // for reboot-multiple-sessions because other users are logged in.
+            if (id == "org.freedesktop.login1.reboot" ||
+                id == "org.freedesktop.login1.reboot-multiple-sessions") {
+                if (admin || (subject.local && subject.active)) {
+                    return polkit.Result.YES;
+                }
+                return polkit.Result.NO;
+            }
+
+            if (id.indexOf("org.freedesktop.login1.power-off") == 0 ||
+                id.indexOf("org.freedesktop.login1.reboot") == 0 ||
+                id.indexOf("org.freedesktop.login1.halt") == 0 ||
+                id.indexOf("org.freedesktop.login1.suspend") == 0 ||
+                id.indexOf("org.freedesktop.login1.hibernate") == 0) {
+                if (admin) {
                     return polkit.Result.YES;
                 }
                 return polkit.Result.NO;
             }
         });
+    tags: [lab_power_polkit]
   
 
 #  The keyboard shortcut mods were surprisingly difficult to implement.
