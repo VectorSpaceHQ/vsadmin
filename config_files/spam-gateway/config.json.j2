@@ -1,0 +1,27 @@
+{
+ "host": "{{ zoho_imap_host }}",
+ "port": 993,
+ "user": "{{ zoho_user }}",
+ "password_file": "/etc/mailfilter/imap.pass",
+ "inbox": "INBOX",
+ "spam_folder": "{{ spam_folder | default('Spam') }}",
+ "learn_spam_folder": "{{ learn_spam_folder | default('LearnSpam') }}",
+ "learn_ham_folder": "{{ learn_ham_folder | default('LearnHam') }}",
+ "state_file": "/var/lib/mailfilter/state.json",
+ "max_per_run": {{ max_per_run | default(200) }},
+ "time_budget_s": {{ time_budget_s | default(240) }},
+ "tls_verify": {{ tls_verify | default(true) | lower }}
+{% if ca_file is defined %},
+ "ca_file": "{{ ca_file }}"
+{% endif %}
+{% if triage_enabled | default(false) %},
+ "triage": {
+  "enabled": true,
+  "live": {{ triage_live | default(false) | lower }},
+  "trusted_domains": {{ triage_trusted_domains | default([]) | to_json }},
+  "folders": {"pitch": "{{ triage_pitch_folder | default('Review-Pitch') }}",
+              "marketing": "{{ triage_marketing_folder | default('Marketing') }}",
+              "scam": "{{ triage_scam_folder | default('Review-Scam') }}"}
+ }
+{% endif %}
+}

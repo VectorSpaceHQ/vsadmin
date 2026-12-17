@@ -17,11 +17,9 @@ do
             usermod -a -G lp $LDAP_USER
         fi
 
-        if [[ $USER_GROUPS = *"admins"* ]]; then
-            echo "Adding $LDAP_USER to admin groups"
-            usermod -a -G sys $LDAP_USER
-            usermod -a -G sudo $LDAP_USER
-            usermod -a -G lp $LDAP_USER
-        fi
+        # Admins used to get sys,sudo,lp here. Removed: sudo comes from the %admins rule in
+        # /etc/sudoers.d/90-admins and polkit admin auth from /etc/polkit-1/rules.d/48-vs-admins.rules,
+        # both resolved from LDAP at use time. This script only ever added groups, so a
+        # demotion in LDAP never took the local copies away.
     fi
 done

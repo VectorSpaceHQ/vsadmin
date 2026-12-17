@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Open Driver Station
+Comment=Open Driver Station
+GenericName=OpenDS
+Exec=java -jar /vsfs01/opt/open-ds-v0.3.0.jar
+#Icon=arduino
+Type=Application
+Terminal=false
+Categories=Development;Engineering;IDE;
+StartupWMClass=processing-app-Base

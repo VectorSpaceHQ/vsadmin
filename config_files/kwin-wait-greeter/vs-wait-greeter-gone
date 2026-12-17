@@ -1,0 +1,14 @@
+#!/bin/sh
+# Run before plasma-kwin_wayland starts. kwin can only take DRM master (GPU
+# access) once logind has removed the lightdm greeter session. Starting a
+# fraction of a second early makes it fall back to software rendering
+# (llvmpipe, all CPUs pegged). Wait up to 5s for the greeter to go; never
+# block the login if it does not.
+i=0
+while [ "$i" -lt 50 ]; do
+  loginctl list-sessions --no-legend 2>/dev/null | awk '$6 == "greeter" { f = 1 } END { exit !f }' || exit 0
+  sleep 0.1
+  i=$((i + 1))
+done
+logger -t vs-wait-greeter-gone "greeter session still present after 5s; starting kwin anyway"
+exit 0

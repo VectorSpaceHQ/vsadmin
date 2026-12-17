@@ -1,0 +1,10 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=LuBan
+Comment=3D post-processor
+Exec=wine /opt/LuBan.exe
+Icon=/opt/luban_icon.png
+Path=
+Terminal=false
+StartupNotify=false

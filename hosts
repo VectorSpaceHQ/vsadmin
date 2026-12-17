@@ -36,6 +36,14 @@
 10.0.0.117
 10.0.0.118
 
+[cnc-routers]
+10.0.0.131
+10.0.0.132
+
+[spamfilter]
+# SpamAssassin/Zoho IMAP filter VM (scripts/provision-spamfilter-vm.sh)
+10.0.0.206 ansible_user=vectorspace ansible_become=true
+
 [test]
 10.0.0.88
 [all:vars]

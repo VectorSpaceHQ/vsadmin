@@ -1,0 +1,35 @@
+From: Chow Loong Jin <hyperair@debian.org>
+Date: Wed, 3 Jul 2024 17:20:58 +0800
+Subject: Link against libcrypto and libssl
+
+Required to fix the following error:
+/usr/bin/ld: slic3r/liblibslic3r_gui.a(UserAccountCommunication.cpp.o):
+undefined reference to symbol 'EVP_DigestInit_ex@@OPENSSL_3.0.0'
+/usr/bin/ld: /lib/x86_64-linux-gnu/libcrypto.so.3: error adding symbols: DSO
+missing from command line
+---
+ src/slic3r/CMakeLists.txt | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/src/slic3r/CMakeLists.txt b/src/slic3r/CMakeLists.txt
+index e2ca0c7..c9241c2 100644
+--- a/src/slic3r/CMakeLists.txt
++++ b/src/slic3r/CMakeLists.txt
+@@ -440,6 +440,8 @@ else() # Linux
+     )
+ endif ()
+ 
++find_library(CRYPTO_LIBRARIES crypto REQUIRED)
++find_library(SSL_LIBRARIES ssl REQUIRED)
+ add_library(libslic3r_gui STATIC ${SLIC3R_GUI_SOURCES})
+ 
+ foreach(_source IN ITEMS ${SLIC3R_GUI_SOURCES})
+@@ -468,6 +470,8 @@ target_link_libraries(
+     stb_dxt
+     fastfloat
+     boost_headeronly
++    ${CRYPTO_LIBRARIES}
++    ${SSL_LIBRARIES}
+ )
+ 
+ if (MSVC)

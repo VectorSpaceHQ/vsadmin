@@ -1,0 +1,160 @@
+- hosts: computer-lab, office, projectors
+  become: yes
+  become_method: su
+  ignore_errors: true
+  vars:
+    roam_local_base: /var/lib/roaming-profiles
+    roam_nfs_base: /vsfs01/browser-profiles
+  tasks:
+
+    - name: Ensure required packages are installed
+      apt:
+        name:
+          - rsync
+        state: present
+        update_cache: true
+
+    - name: Create local roaming base directory
+      file:
+        path: "{{ roam_local_base }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install roam-profile-sync script
+      copy:
+        dest: /usr/local/bin/roam-profile-sync
+        owner: root
+        group: root
+        mode: "0755"
+        content: |
+          #!/bin/bash
+          set -euo pipefail
+
+          ACTION="${1:-}"
+          USER="${PAM_USER:-}"
+
+          [[ -z "$ACTION" || -z "$USER" ]] && exit 0
+
+          NFS_BASE="{{ roam_nfs_base }}"
+          LOCAL_BASE="{{ roam_local_base }}"
+
+          NFS_USER_DIR="$NFS_BASE/$USER"
+          LOCAL_USER_DIR="$LOCAL_BASE/$USER"
+
+          LOGFILE="/var/log/roam-profile-sync.log"
+
+          log() {
+              echo "$(date '+%Y-%m-%d %H:%M:%S') [$ACTION] user=$USER $*" >> "$LOGFILE"
+          }
+
+          log "start"
+
+          mkdir -p "$LOCAL_USER_DIR"
+          chown "$USER":"$(id -gn "$USER")" "$LOCAL_USER_DIR"
+          chmod 700 "$LOCAL_USER_DIR"
+
+          mkdir -p "$NFS_USER_DIR"
+          chown "$USER":"$(id -gn "$USER")" "$NFS_USER_DIR"
+          chmod 700 "$NFS_USER_DIR"
+
+          APPS=("chromium" "slack")
+          RSYNC_OPTS="-a --delete --numeric-ids"
+
+          case "$ACTION" in
+            login)
+              for app in "${APPS[@]}"; do
+                if [[ -d "$NFS_USER_DIR/$app" ]]; then
+                  mkdir -p "$LOCAL_USER_DIR/$app"
+                  rsync $RSYNC_OPTS "$NFS_USER_DIR/$app/" "$LOCAL_USER_DIR/$app/" || true
+                fi
+              done
+              chown -R "$USER":"$(id -gn "$USER")" "$LOCAL_USER_DIR"
+              ;;
+            logout)
+              for app in "${APPS[@]}"; do
+                if [[ -d "$LOCAL_USER_DIR/$app" ]]; then
+                  mkdir -p "$NFS_USER_DIR/$app"
+                  rsync $RSYNC_OPTS "$LOCAL_USER_DIR/$app/" "$NFS_USER_DIR/$app/" || true
+                fi
+              done
+              chown -R "$USER":"$(id -gn "$USER")" "$NFS_USER_DIR"
+              ;;
+          esac
+
+          log "end"
+          exit 0
+
+    - name: Ensure roam-profile-sync log file exists
+      file:
+        path: /var/log/roam-profile-sync.log
+        state: touch
+        owner: root
+        group: root
+        mode: "0644"
+
+    # ---------- PAM CONFIGURATION (LightDM) ----------
+
+    - name: Ensure PAM login hook is installed
+      lineinfile:
+        path: /etc/pam.d/common-session
+        line: "session optional pam_exec.so /usr/local/bin/roam-profile-sync login"
+        state: present
+
+    - name: Ensure PAM logout hook is installed
+      lineinfile:
+        path: /etc/pam.d/common-session-noninteractive
+        line: "session optional pam_exec.so /usr/local/bin/roam-profile-sync logout"
+        state: present
+
+    - name: Ensure LightDM includes common-session
+      lineinfile:
+        path: /etc/pam.d/lightdm
+        regexp: '^session\s+include\s+common-session'
+        line: "session include common-session"
+        state: present
+        insertafter: EOF
+
+    # ---------- CHROMIUM ROAMING ----------
+
+    - name: Install Chromium roaming wrapper
+      copy:
+        dest: /usr/local/bin/chromium-roaming
+        owner: root
+        group: root
+        mode: "0755"
+        content: |
+          #!/bin/bash
+          USER="${USER}"
+          LOCAL_PROFILE="{{ roam_local_base }}/$USER/chromium"
+
+          mkdir -p "$LOCAL_PROFILE"
+          chown -R "$USER":"$(id -gn "$USER")" "{{ roam_local_base }}/$USER"
+
+          exec chromium --user-data-dir="$LOCAL_PROFILE" "$@"
+
+    - name: Install Chromium roaming desktop launcher
+      copy:
+        dest: /usr/share/applications/chromium-roaming.desktop
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Desktop Entry]
+          Name=Chromium (Roaming Profile)
+          Comment=Chromium with roaming profile
+          Exec=/usr/local/bin/chromium-roaming %U
+          Terminal=false
+          Type=Application
+          Icon=chromium
+          Categories=Network;WebBrowser;
+
+    # ---------- SLACK NOTE ----------
+
+    - name: Slack roaming reminder
+      debug:
+        msg: >
+          Slack requires per-user symlink:
+          ~/.config/Slack -> {{ roam_local_base }}/$USER/slack
+          This must be created once per user (manually or via login script).

@@ -1,0 +1,6 @@
+[Match]
+Name=usb*
+
+[Network]
+Address=172.22.11.1/24
+Gateway=172.22.11.1

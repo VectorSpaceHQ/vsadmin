@@ -1,0 +1,4 @@
+Patches from Debian's slic3r-prusa 2.9.6+dfsg-2 packaging (salsa.debian.org/3dprinting-team/slic3r-prusa),
+the subset that applies to PrusaSlicer 2.9.7 on Debian 13 trixie (CGAL 6.0.1, OCCT 7.8.1, Catch2 3.7).
+Applied in order listed in "series" by playbooks/prusaslicer_install.yml. All verified to apply cleanly to version_2.9.7.
+Skipped: Boost 1.89/1.90 and Eigen 5 patches (trixie has older versions) and Debian-only packaging patches.

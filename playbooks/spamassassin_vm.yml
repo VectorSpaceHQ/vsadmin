@@ -1,0 +1,219 @@
+---
+# SpamAssassin IMAP filter VM for the Zoho mailbox.
+#
+# Mail delivery does not depend on this VM: Zoho's MX records stay unchanged.
+# The VM polls the mailbox over IMAP and moves spam to the Spam folder, so if
+# the VM is down mail keeps arriving and missed spam is filtered once it is
+# back. Files live in config_files/spam-gateway/.
+#
+# Run (inventory supplies ansible_user / ansible_become for the host):
+#   ansible-playbook -i hosts playbooks/spamassassin_vm.yml --limit <vm-ip> \
+#       -e zoho_user=you@yourdomain
+# Add -e zoho_imap_host=imap.zoho.eu (etc.) when the mailbox is not on .com.
+
+- name: Spam filter VM (SpamAssassin + IMAP poller for Zoho)
+  hosts: spamfilter
+  vars:
+    zoho_user: "unset@example.invalid"
+    zoho_imap_host: imap.zoho.com
+    spam_folder: Spam
+    learn_spam_folder: LearnSpam
+    learn_ham_folder: LearnHam
+    required_score: 6.0
+    spam_gateway_files: "{{ playbook_dir }}/../config_files/spam-gateway"
+  tasks:
+    - name: Require a real mailbox address
+      ansible.builtin.assert:
+        that:
+          - zoho_user is match('^[^@]+@[^@]+$')
+          - zoho_user != 'unset@example.invalid'
+        fail_msg: >-
+          Pass the mailbox to filter: -e zoho_user=you@yourdomain
+          (and -e zoho_imap_host=imap.zoho.eu if not on zoho.com)
+
+    - name: Disable any cdrom apt source left over from the DVD install
+      ansible.builtin.lineinfile:
+        path: /etc/apt/sources.list
+        regexp: '^(deb cdrom:.*)$'
+        line: '# \1'
+        backrefs: true
+        mode: "0644"
+        create: true
+
+    - name: Install spam filter packages
+      ansible.builtin.apt:
+        name:
+          - spamassassin
+          - spamd
+          - spamc
+          - unbound
+          - libmail-spf-perl
+          - libio-socket-ssl-perl
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Create the unprivileged filter account
+      ansible.builtin.user:
+        name: mailfilter
+        system: true
+        shell: /usr/sbin/nologin
+        home: /var/lib/mailfilter
+        create_home: false
+        state: present
+
+    - name: Install the filter script
+      ansible.builtin.copy:
+        src: "{{ spam_gateway_files }}/mailfilter.py"
+        dest: /usr/local/bin/mailfilter
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Create /etc/mailfilter
+      ansible.builtin.file:
+        path: /etc/mailfilter
+        state: directory
+        owner: root
+        group: mailfilter
+        mode: "0750"
+
+    - name: Install filter configuration
+      ansible.builtin.template:
+        src: "{{ spam_gateway_files }}/config.json.j2"
+        dest: /etc/mailfilter/config.json
+        owner: root
+        group: mailfilter
+        mode: "0640"
+
+    - name: Create the password file if absent (never overwritten)
+      ansible.builtin.copy:
+        content: ""
+        dest: /etc/mailfilter/imap.pass
+        owner: mailfilter
+        group: mailfilter
+        mode: "0600"
+        force: false
+
+    - name: Read the password file's size
+      ansible.builtin.stat:
+        path: /etc/mailfilter/imap.pass
+      register: imap_pass
+
+    - name: Install spamd options
+      ansible.builtin.template:
+        src: "{{ spam_gateway_files }}/spamd.default"
+        dest: /etc/default/spamd
+        owner: root
+        group: root
+        mode: "0644"
+      notify: restart spamd
+
+    - name: Install SpamAssassin site configuration
+      ansible.builtin.template:
+        src: "{{ spam_gateway_files }}/local.cf.j2"
+        dest: /etc/spamassassin/local.cf
+        owner: root
+        group: root
+        mode: "0644"
+      notify: restart spamd
+
+    - name: Kernel spamd with the systemd unit (disabled by default upstream)
+      ansible.builtin.systemd:
+        name: spamd
+        enabled: true
+        state: started
+        daemon_reload: true
+      notify: restart spamd
+
+    - name: Create the Bayes database directory
+      ansible.builtin.file:
+        path: /var/lib/spamassassin/.spamassassin
+        state: directory
+        owner: debian-spamd
+        group: debian-spamd
+        mode: "0700"
+
+    - name: Enable the daily SpamAssassin rule refresh
+      ansible.builtin.systemd:
+        name: spamassassin-maintenance.timer
+        enabled: true
+        state: started
+
+    - name: Install the caching resolver configuration
+      ansible.builtin.copy:
+        src: "{{ spam_gateway_files }}/unbound-mailfilter.conf"
+        dest: /etc/unbound/unbound.conf.d/mailfilter.conf
+        owner: root
+        group: root
+        mode: "0644"
+      notify: restart unbound
+
+    - name: Check the resolver configuration
+      ansible.builtin.command: unbound-checkconf
+      changed_when: false
+
+    - name: Enable unbound
+      ansible.builtin.systemd:
+        name: unbound
+        enabled: true
+        state: started
+
+    - name: Install the filter service and timer
+      ansible.builtin.copy:
+        src: "{{ spam_gateway_files }}/{{ item }}"
+        dest: "/etc/systemd/system/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - mailfilter.service
+        - mailfilter.timer
+      notify: reload systemd
+
+    - name: Apply pending service restarts before checking the password
+      ansible.builtin.meta: flush_handlers
+
+    - name: Stop unless the Zoho app password has been entered
+      ansible.builtin.fail:
+        msg: >-
+          Put the Zoho application-specific password for {{ zoho_user }} into
+          /etc/mailfilter/imap.pass on the VM (single line, no spaces):
+          ssh -t vectorspace@{{ inventory_hostname }} 'sudo sh -c "umask 077; cat >
+          /etc/mailfilter/imap.pass; chown mailfilter:mailfilter /etc/mailfilter/imap.pass"'
+          then re-run this play. Everything else is already configured.
+      when: imap_pass.stat.size == 0
+
+    # The live timer MOVES and EXPUNGES mail in the real mailbox, so it is only
+    # enabled on request, after a --dry-run pass has been reviewed:
+    #   ssh vectorspace@<vm> 'sudo /usr/local/bin/mailfilter scan --dry-run'
+    #   ansible-playbook ... -e enable_live_timer=true
+    - name: Enable the 5-minute filter timer (only with enable_live_timer=true)
+      ansible.builtin.systemd:
+        name: mailfilter.timer
+        enabled: true
+        state: started
+        daemon_reload: true
+      when: enable_live_timer | default(false) | bool
+
+    - name: Show the next step
+      ansible.builtin.debug:
+        msg: >-
+          {{ 'Live timer enabled: the first scan runs within 5 minutes; check it with journalctl -u mailfilter.service -n 50.'
+             if (enable_live_timer | default(false) | bool) else
+             'Provisioned, live timer NOT enabled. Take a mailbox backup, run /usr/local/bin/mailfilter scan --dry-run, review the would-be moves, then re-run with -e enable_live_timer=true.' }}
+
+  handlers:
+    - name: restart spamd
+      ansible.builtin.systemd:
+        name: spamd
+        state: restarted
+
+    - name: restart unbound
+      ansible.builtin.systemd:
+        name: unbound
+        state: restarted
+
+    - name: reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true

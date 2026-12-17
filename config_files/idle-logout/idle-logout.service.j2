@@ -1,0 +1,8 @@
+[Unit]
+Description=Terminate sessions idle longer than {{ idle_logout_hours }} hours
+
+[Service]
+Type=oneshot
+Environment=IDLE_LIMIT_HOURS={{ idle_logout_hours }}
+Environment=STATE_FILE={{ idle_logout_state_dir }}/state
+ExecStart={{ idle_logout_bin_dir }}/idle-logout.sh

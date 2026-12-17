@@ -1,0 +1,17 @@
+- name: roaming_profiles
+  hosts: office
+  become: true
+  become_method: su
+  ignore_errors: yes
+  tasks:
+
+  - name: make local directory
+    command: mkdir -p /var/lib/roaming-profiles
+
+  - name: change ownership
+    command: chown root:root /var/lib/roaming-profiles
+
+  - name: set permissions
+    command: chmod 0755 /var/lib/roaming-profiles
+
+

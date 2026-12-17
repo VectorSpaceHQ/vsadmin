@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the Zoho mail filter DRY RUN every 5 minutes
+
+[Timer]
+OnCalendar=*:0/5
+AccuracySec=30s
+RandomizedDelaySec=20
+Unit=mailfilter-dryrun.service
+
+[Install]
+WantedBy=timers.target

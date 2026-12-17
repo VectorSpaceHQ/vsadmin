@@ -30,14 +30,6 @@
 #       group: root
 #       mode: 0744
 
-  - name: install group modification script
-    copy:
-      src: ../scripts/groups.sh
-      dest: /etc/cron.hourly/groups
-      owner: root
-      group: root
-      mode: 0744
-
   - name: install password change desktop script
     copy:
       src: /vsfs01/configs/passwd.desktop
@@ -57,13 +49,9 @@
       dest: "/vsfs01/home/mball/Desktop/passwd.desktop"
       state: link
 
-  - name: Add LDAP admins to sudoers
-    # when: ansible_distribution_major_version == 10
-    when: ansible_os_family == "Debian"
-    lineinfile:
-      path: /etc/sudoers
-      line: '%admins ALL=(ALL:ALL) ALL'
-      create: yes
+  # The %admins sudo rule now lives in /etc/sudoers.d/90-admins, installed (and the
+  # old /etc/sudoers line removed) by the "LDAP admins: sudo, polkit and login groups"
+  # play at the bottom of this file. Do not re-add it to /etc/sudoers here.
 
     # sometimes missing on new debian installs. Needed by a few programs
   - name: Create Debian-exim group
@@ -84,18 +72,6 @@
       regexp: '^Exec=.*'
       replace: 'Exec=/usr/bin/chromium %U --password-store=basic'
 
-  - name: Clear XFCE cache
-    file:
-      path: /home/vectorspace/.cache/sessions/
-      state: absent
-
-  # - name: Setup XFCE4 taskbar for vectorspace user
-  #   copy:
-  #     src: /vsfs01/configs/xfce4/
-  #     dest: /home/vectorspace/.config/xfce4/
-  #     owner: vectorspace
-  #     group: vectorspace
-  #     mode: 0744
       
   - name: Install Agency FB font
     copy:
@@ -161,14 +137,173 @@
           }
         }
 
-  # - name: Set XFCE Web Browser property via xfconf-query
-  #   ansible.builtin.command:
-  #     cmd: xfconf-query -c xsettings -p /Net/WebBrowser -n -t string -s "firefox-esr"
-  #   register: xfconf_result
-  #   changed_when: xfconf_result.rc == 0
+
 
   - name: Set XDG default web browser via xdg-settings
     ansible.builtin.command:
       cmd: xdg-settings set default-web-browser firefox-esr.desktop
     register: xdg_result
     changed_when: xdg_result.rc == 0
+
+
+
+  # The local vectorspace account needs serial-port access (e.g. the EZTrak VFD/Modbus
+  # adapter and USB serial devices). pam_group only covers LDAP users, and the
+  # local vectorspace user is not one of them. append: true keeps its other groups.
+  - name: Ensure dialout group exists
+    when: ansible_os_family == "Debian"
+    group:
+      name: dialout
+      state: present
+      system: true
+
+  - name: Add vectorspace to dialout (keeps existing groups)
+    when: ansible_os_family == "Debian"
+    user:
+      name: vectorspace
+      groups: dialout
+      append: true
+
+
+# Admin rights and hardware-group access come from LDAP at the moment they are used,
+# instead of being copied into each host's /etc/group by an hourly cron job that never
+# removes anything (the retired scripts/groups.sh; see playbooks/remove_sudo_oneoff.yml).
+#   - sudo:    %admins rule in /etc/sudoers.d/90-admins (validated with visudo).
+#   - polkit:  admin-auth identities are the LDAP admins group, not the local sudo group.
+#   - pam_group: members of the LDAP "members" group get dialout/plugdev/cdrom/lp for the
+#     length of a login (sshd, lightdm, sddm). Local accounts such as vectorspace are not
+#     in LDAP, so they are still handled by the vectorspace_dialout play above.
+- name: LDAP admins - sudo, polkit and login groups
+  hosts: computer-lab, office, projectors, lasers, cnc-routers
+  become: true
+  become_method: su
+  tags: ldap_admin_rights
+  vars:
+    login_pam_services: [sshd, lightdm, sddm]
+  tasks:
+
+  # The hourly groups.sh cron job is retired. It only ever added local group memberships and
+  # never removed them, and its work is now done at login by pam_group and the %admins sudo/polkit
+  # rules (play "LDAP admins - sudo, polkit and login groups" below). This task deletes the
+  # leftover cron job from hosts that still have it (it lives in this play because the
+  # first play does not cover cnc-routers). Memberships it already wrote to /etc/group stay.
+  - name: remove retired group modification cron job
+    file:
+      path: /etc/cron.hourly/groups
+      state: absent
+    tags: [retire_groups_sh]
+
+  - name: Install %admins sudo rule (validated)
+    when: ansible_os_family == "Debian"
+    ansible.builtin.copy:
+      dest: /etc/sudoers.d/90-admins
+      content: |
+        # Managed by ansible (system_administration.yml). LDAP "admins" group.
+        %admins ALL=(ALL:ALL) ALL
+      owner: root
+      group: root
+      mode: "0440"
+      validate: /usr/sbin/visudo -cf %s
+    register: admins_sudoers
+    tags: [admins_sudoers]
+
+  # Only drop the old line if sudo reads /etc/sudoers.d, or the admins would lose sudo.
+  - name: Check /etc/sudoers includes /etc/sudoers.d
+    when: ansible_os_family == "Debian"
+    ansible.builtin.command: grep -qE '^[#@]includedir[[:space:]]+/etc/sudoers.d' /etc/sudoers
+    register: sudoers_includedir
+    changed_when: false
+    check_mode: false
+    failed_when: false
+    tags: [admins_sudoers]
+
+  - name: Remove the old %admins line from /etc/sudoers
+    when:
+      - ansible_os_family == "Debian"
+      - admins_sudoers is succeeded
+      - sudoers_includedir.rc == 0
+    ansible.builtin.lineinfile:
+      path: /etc/sudoers
+      regexp: '^%admins\s+ALL=\(ALL:ALL\)\s+ALL\s*$'
+      state: absent
+      validate: /usr/sbin/visudo -cf %s
+    tags: [admins_sudoers]
+
+  # No owner/group/mode here on purpose: the polkitd package owns this directory
+  # (root:polkitd 0750) and a wider mode would be a needless change.
+  - name: Ensure polkit rules directory exists
+    when: ansible_os_family == "Debian"
+    ansible.builtin.file:
+      path: /etc/polkit-1/rules.d
+      state: directory
+    tags: [admins_polkit]
+
+  # Default polkit rule 50-default.rules makes the local "sudo" group the admin
+  # identity. With the sudo group empty, prompts fall back to root. 48 sorts first.
+  - name: polkit - administrators are the LDAP admins group
+    when: ansible_os_family == "Debian"
+    ansible.builtin.copy:
+      dest: /etc/polkit-1/rules.d/48-vs-admins.rules
+      content: |
+        // Managed by ansible (system_administration.yml).
+        polkit.addAdminRule(function(action, subject) {
+            return ["unix-group:admins"];
+        });
+      owner: root
+      group: root
+      mode: "0644"
+    tags: [admins_polkit]
+
+  - name: Check which login PAM stacks exist
+    ansible.builtin.stat:
+      path: "/etc/pam.d/{{ item }}"
+    loop: "{{ login_pam_services }}"
+    register: pam_stacks
+    tags: [members_pam_group]
+
+  - name: PAM - grant hardware groups to LDAP members at login (pam_group)
+    when: item.stat.exists
+    ansible.builtin.lineinfile:
+      path: "/etc/pam.d/{{ item.item }}"
+      insertafter: '^@include common-auth'
+      regexp: '^auth\s+optional\s+pam_group\.so'
+      line: 'auth       optional   pam_group.so'
+    loop: "{{ pam_stacks.results }}"
+    loop_control:
+      label: "{{ item.item }}"
+    tags: [members_pam_group]
+
+  # Plasma 6 starts plasmashell and every app you launch from the user's `systemd --user`
+  # manager, which authenticates through the PAM service "systemd-user", not through the
+  # login stack. The vendor stack (/usr/lib/pam.d/systemd-user) has no pam_group, so
+  # without this the desktop and its apps only get the primary group (members) and
+  # serial/USB access fails inside apps even though a terminal login looks fine.
+  # /etc/pam.d/systemd-user shadows the vendor file: it is the vendor stack with one line
+  # added, rebuilt from the vendor file on each run so it follows package updates.
+  - name: Read vendor systemd-user PAM stack
+    ansible.builtin.slurp:
+      src: /usr/lib/pam.d/systemd-user
+    register: vendor_systemd_user_pam
+    failed_when: false
+    tags: [members_pam_group]
+
+  - name: PAM - pam_group for the systemd user manager (desktop session and apps)
+    when: vendor_systemd_user_pam.content is defined
+    ansible.builtin.copy:
+      dest: /etc/pam.d/systemd-user
+      content: |
+        # Managed by ansible (system_administration.yml): vendor /usr/lib/pam.d/systemd-user plus pam_group.
+        auth       optional   pam_group.so
+        {{ (vendor_systemd_user_pam.content | b64decode) }}
+      owner: root
+      group: root
+      mode: "0644"
+    tags: [members_pam_group]
+
+  - name: pam_group rule - members get dialout, plugdev, cdrom, lp
+    ansible.builtin.blockinfile:
+      path: /etc/security/group.conf
+      marker: "# {mark} ANSIBLE members hardware groups"
+      block: |
+        sshd|lightdm|sddm|systemd-user;*;%members;Al0000-2400;dialout,plugdev,cdrom,lp
+    tags: [members_pam_group]

@@ -1,0 +1,16 @@
+# Managed by Ansible: playbooks/spamassassin_vm.yml
+# SpamAssassin settings used by spamd on the spam filter VM.
+
+required_score {{ required_score | default(6.0) }}
+report_safe 0
+
+use_bayes 1
+bayes_auto_learn 0
+bayes_auto_learn_on_error 0
+# spamd otherwise derives its Bayes location from the home directory of the
+# user running spamc (learns failed with permission errors without this).
+bayes_path /var/lib/spamassassin/.spamassassin/bayes
+
+# Resolve through the caching resolver installed by this play (unbound on
+# 127.0.0.1:5353) so DNSBL lookups do not hammer the upstream resolver.
+dns_server 127.0.0.1:5353

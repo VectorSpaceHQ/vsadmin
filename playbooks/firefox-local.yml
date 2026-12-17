@@ -1,0 +1,162 @@
+---
+# firefox-local.yml
+#
+# Runs Firefox from a local-disk profile that is rsynced from/to a "master"
+# copy on NFS at launch and exit, so logins follow the user between lab
+# machines without Firefox ever touching SQLite databases over NFS.
+#
+# Play 1 (every lab machine): install rsync + the /usr/local/bin/firefox-local wrapper.
+# Play 2 (ONE host, once):    write each user's ~/.local/share/applications/firefox-esr.desktop
+#                             override on the shared NFS homes so every launcher uses the wrapper.
+#
+# Usage:
+#   ansible-playbook -i inventory firefox-local.yml --syntax-check
+#   ansible-playbook -i inventory firefox-local.yml --check --diff
+#   ansible-playbook -i inventory firefox-local.yml
+#
+# Assumes Debian-family machines and that root can write to the NFS homes
+# (same requirement as the Slack launcher play).
+
+- name: Play 1 - Install the Firefox wrapper on every lab machine
+  hosts: computer-lab, office, projectors, lasers            
+  become: true
+  become_method: su
+  tasks:
+    - name: Ensure rsync and flock (util-linux) are installed
+      ansible.builtin.apt:
+        name:
+          - rsync
+          - util-linux
+        state: present
+
+    - name: Install /usr/local/bin/firefox-local
+      ansible.builtin.copy:
+        dest: /usr/local/bin/firefox-local
+        owner: root
+        group: root
+        mode: "0755"
+        content: !unsafe |
+          #!/bin/bash
+          # Managed by Ansible.
+          # Firefox with a local-disk profile, synced from/to a master copy on NFS.
+          # Last writer wins: closing Firefox on one machine overwrites the master.
+          set -u
+
+          FIREFOX_BIN="$(command -v firefox-esr || command -v firefox)" || {
+              echo "firefox-local: no Firefox binary found" >&2
+              exit 1
+          }
+
+          MASTER="$HOME/.local/share/firefox-profile-master"   # NFS, source of truth
+          LOCAL="/var/tmp/$USER/firefox-profile"               # local disk, live profile
+          LOCKFILE="/var/tmp/$USER/firefox-wrapper.lock"
+          LEGACY="$HOME/.mozilla/firefox"                      # stock profiles, used for first-time seeding
+
+          EXCLUDES=(--exclude='lock' --exclude='.parentlock' --exclude='parent.lock'
+                    --exclude='cache2/' --exclude='startupCache/' --exclude='shader-cache/'
+                    --exclude='crashes/' --exclude='minidumps/')
+
+          mkdir -p "/var/tmp/$USER" "$LOCAL" "$MASTER"
+          chmod 700 "/var/tmp/$USER"    # profile holds cookies and saved logins
+
+          # If a wrapper-launched Firefox is already running on this machine,
+          # hand off to it (opens a new window) and skip all syncing.
+          exec 9>"$LOCKFILE"
+          if ! flock -n 9; then
+              exec "$FIREFOX_BIN" --profile "$LOCAL" "$@"
+          fi
+
+          # First launch ever: seed the master from the most recently used
+          # stock profile (newest file mtime among profiles that have prefs.js).
+          if [ ! -e "$MASTER/prefs.js" ]; then
+              best=""
+              best_t=0
+              for d in "$LEGACY"/*/; do
+                  [ -f "${d}prefs.js" ] || continue
+                  t=$(find "$d" -maxdepth 1 -type f -printf '%T@\n' | sort -n | tail -1)
+                  t=${t%.*}
+                  if [ "${t:-0}" -gt "$best_t" ]; then
+                      best_t=$t
+                      best=$d
+                  fi
+              done
+              if [ -n "$best" ]; then
+                  echo "firefox-local: seeding master profile from $best" >&2
+                  rsync -a "${EXCLUDES[@]}" "$best" "$MASTER"/ || {
+                      echo "firefox-local: seeding failed, not launching" >&2
+                      exit 1
+                  }
+              fi
+          fi
+
+          # Pull latest from NFS; refuse to launch with a bad copy.
+          rsync -a --delete "${EXCLUDES[@]}" "$MASTER"/ "$LOCAL"/ || {
+              echo "firefox-local: sync down failed, not launching" >&2
+              exit 1
+          }
+
+          # On logout the session may send TERM/HUP to this script as well as
+          # Firefox. Trapping (not ignoring) lets the script survive long enough
+          # to run the final sync, while Firefox itself still exits normally.
+          trap : HUP TERM
+
+          "$FIREFOX_BIN" --profile "$LOCAL" "$@"
+
+          # Push back to NFS after Firefox exits.
+          rsync -a --delete "${EXCLUDES[@]}" "$LOCAL"/ "$MASTER"/
+
+
+- name: Play 2 - Per-user launcher overrides (runs once, writes to shared NFS homes)
+  hosts: 10.0.0.80           # any ONE lab machine; change if you prefer another
+  become: true
+  become_method: su  
+  vars:
+    nfs_home_root: /vsfs01/home
+    stock_launcher: /usr/share/applications/firefox-esr.desktop
+    wrapper_path: /usr/local/bin/firefox-local
+    min_uid: 1000       # only touch homes owned by real users (skips lost+found etc.)
+  tasks:
+    - name: Find user home directories on NFS
+      ansible.builtin.find:
+        paths: "{{ nfs_home_root }}"
+        file_type: directory
+        recurse: false
+      register: home_dirs
+
+    - name: Keep only homes owned by regular users
+      ansible.builtin.set_fact:
+        lab_homes: "{{ home_dirs.files | selectattr('uid', 'ge', min_uid) | list }}"
+
+    - name: Read the stock Firefox ESR launcher
+      ansible.builtin.slurp:
+        src: "{{ stock_launcher }}"
+      register: stock_desktop
+
+    - name: Build launcher content with every Exec= line pointing at the wrapper
+      ansible.builtin.set_fact:
+        launcher_content: >-
+          {{ stock_desktop.content | b64decode
+             | regex_replace('^Exec=[^ ]*firefox[^ ]*', 'Exec=' ~ wrapper_path, multiline=True) }}
+
+    # Create each level explicitly so new directories are owned by the user,
+    # not root (some users have never customised a launcher before).
+    - name: Ensure ~/.local/share/applications exists, owned by each user
+      ansible.builtin.file:
+        path: "{{ item.0.path }}/{{ item.1 }}"
+        state: directory
+        owner: "{{ item.0.uid }}"
+        group: "{{ item.0.gid }}"
+      loop: "{{ lab_homes | product(['.local', '.local/share', '.local/share/applications']) | list }}"
+      loop_control:
+        label: "{{ item.0.path }}/{{ item.1 }}"
+
+    - name: Install the firefox-esr.desktop override in each home
+      ansible.builtin.copy:
+        content: "{{ launcher_content }}"
+        dest: "{{ item.path }}/.local/share/applications/firefox-esr.desktop"
+        owner: "{{ item.uid }}"
+        group: "{{ item.gid }}"
+        mode: "0644"
+      loop: "{{ lab_homes }}"
+      loop_control:
+        label: "{{ item.path }}"

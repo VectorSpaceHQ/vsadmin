@@ -1,0 +1,9 @@
+#!/bin/bash
+rm /opt/.luban/LuBan.exe
+rm /opt/.luban/MU_License.dat
+
+wget https://www.dropbox.com/sh/fxmo3mklf8oa7ex/AAAPoknJ-XidLmntJG901YU7a/Win%2064/LuBan.exe -O /opt/.luban/LuBan.exe
+wget https://www.dropbox.com/sh/fxmo3mklf8oa7ex/AADmEP8RYqk724RYUg-jsAuya/Win%2064/MU_License.dat?dl=0 -O /opt/.luban/MU_License.dat
+
+chmod 775 /opt/.luban/LuBan.exe
+chmod 775 /opt/.luban/MU_License.dat

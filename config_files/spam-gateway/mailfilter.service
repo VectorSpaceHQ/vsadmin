@@ -1,0 +1,22 @@
+[Unit]
+Description=SpamAssassin IMAP filter for the Zoho inbox
+After=network-online.target spamd.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=mailfilter
+Group=mailfilter
+ExecStart=/usr/local/bin/mailfilter run
+TimeoutStartSec=600
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+LockPersonality=true
+StateDirectory=mailfilter
+StateDirectoryMode=0700

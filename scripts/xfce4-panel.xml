@@ -1,0 +1,175 @@
+<?xml version="1.1" encoding="UTF-8"?>
+
+<channel name="xfce4-panel" version="1.0">
+  <property name="configver" type="int" value="2"/>
+  <property name="panels" type="array">
+    <value type="int" value="1"/>
+    <property name="panel-1" type="empty">
+      <property name="position" type="string" value="p=6;x=0;y=0"/>
+      <property name="length" type="uint" value="100"/>
+      <property name="position-locked" type="bool" value="true"/>
+      <property name="size" type="uint" value="30"/>
+      <property name="background-style" type="empty"/>
+      <property name="background-alpha" type="empty"/>
+      <property name="enter-opacity" type="empty"/>
+      <property name="leave-opacity" type="empty"/>
+      <property name="plugin-ids" type="array">
+        <value type="int" value="1"/>
+        <value type="int" value="9"/>
+        <value type="int" value="8"/>
+        <value type="int" value="15"/>
+        <value type="int" value="3"/>
+        <value type="int" value="4"/>
+        <value type="int" value="18"/>
+        <value type="int" value="16"/>
+        <value type="int" value="6"/>
+        <value type="int" value="5"/>
+        <value type="int" value="7"/>
+        <value type="int" value="2"/>
+      </property>
+    </property>
+    <property name="panel-2" type="empty">
+      <property name="position" type="empty"/>
+      <property name="position-locked" type="empty"/>
+      <property name="plugin-ids" type="empty"/>
+    </property>
+  </property>
+  <property name="plugins" type="empty">
+    <property name="plugin-1" type="string" value="whiskermenu">
+      <property name="recent" type="array">
+        <value type="string" value="code.desktop"/>
+        <value type="string" value="emacs.desktop"/>
+        <value type="string" value="LightBurn.desktop"/>
+        <value type="string" value="system-config-printer.desktop"/>
+        <value type="string" value="libreoffice-writer.desktop"/>
+        <value type="string" value="PrusaSlicer.desktop"/>
+        <value type="string" value="org.kicad.kicad.desktop"/>
+        <value type="string" value="xfce4-file-manager.desktop"/>
+        <value type="string" value="unlock-chromium.desktop"/>
+        <value type="string" value="chromium.desktop"/>
+      </property>
+      <property name="show-button-title" type="bool" value="true"/>
+    </property>
+    <property name="plugin-2" type="string" value="actions">
+      <property name="items" type="array">
+        <value type="string" value="+lock-screen"/>
+        <value type="string" value="-switch-user"/>
+        <value type="string" value="+separator"/>
+        <value type="string" value="-suspend"/>
+        <value type="string" value="-hibernate"/>
+        <value type="string" value="-hybrid-sleep"/>
+        <value type="string" value="-separator"/>
+        <value type="string" value="-shutdown"/>
+        <value type="string" value="+restart"/>
+        <value type="string" value="+separator"/>
+        <value type="string" value="+logout"/>
+        <value type="string" value="-logout-dialog"/>
+      </property>
+    </property>
+    <property name="plugin-3" type="string" value="tasklist">
+      <property name="items" type="empty"/>
+    </property>
+    <property name="plugin-15" type="string" value="separator">
+      <property name="expand" type="bool" value="false"/>
+      <property name="style" type="uint" value="1"/>
+    </property>
+    <property name="plugin-5" type="string" value="clock">
+      <property name="items" type="empty"/>
+      <property name="digital-format" type="string" value="%I:%M %p  /  %B, %d %Y"/>
+      <property name="tooltip-format" type="string" value=""/>
+      <property name="digital-time-format" type="string" value="%I:%M %p  /  %B, %d %Y"/>
+      <property name="digital-layout" type="uint" value="3"/>
+      <property name="digital-time-font" type="string" value="Sans 10"/>
+    </property>
+    <property name="plugin-7" type="string" value="separator">
+      <property name="style" type="uint" value="1"/>
+    </property>
+    <property name="plugin-8" type="string" value="showdesktop">
+      <property name="names-visible" type="empty"/>
+      <property name="show-frame" type="empty"/>
+    </property>
+    <property name="plugin-9" type="string" value="separator">
+      <property name="items" type="empty"/>
+      <property name="style" type="uint" value="1"/>
+    </property>
+    <property name="plugin-10" type="empty">
+      <property name="items" type="empty"/>
+    </property>
+    <property name="plugin-11" type="empty">
+      <property name="items" type="empty"/>
+    </property>
+    <property name="plugin-12" type="empty">
+      <property name="items" type="empty"/>
+      <property name="enable-keyboard-shortcuts" type="empty"/>
+      <property name="enable-mpris" type="empty"/>
+      <property name="mixer-command" type="empty"/>
+      <property name="show-notifications" type="empty"/>
+    </property>
+    <property name="plugin-13" type="empty">
+      <property name="digital-format" type="empty"/>
+    </property>
+    <property name="plugin-14" type="empty"/>
+    <property name="plugin-16" type="string" value="pulseaudio">
+      <property name="enable-keyboard-shortcuts" type="bool" value="false"/>
+      <property name="mpris-players" type="string" value="chromium.instance1013229;chromium.instance102974;chromium.instance124388;chromium.instance1251810;chromium.instance1300564;chromium.instance132796;chromium.instance13597;chromium.instance140304;chromium.instance1433409;chromium.instance1442717;chromium.instance1524413;chromium.instance1576;chromium.instance1704702;chromium.instance1728077;chromium.instance1735166;chromium.instance193547;chromium.instance19672;chromium.instance20343;chromium.instance2059727;chromium.instance2066618;chromium.instance2088346;chromium.instance2178;chromium.instance2338937;chromium.instance2347950;chromium.instance2467088;chromium.instance2532478;chromium.instance2593958;chromium.instance2612;chromium.instance263898;chromium.instance2663289;chromium.instance2682907;chromium.instance2683;chromium.instance2737424;chromium.instance27854;chromium.instance2786640;chromium.instance286823;chromium.instance2923816;chromium.instance2942910;chromium.instance2970490;chromium.instance3075272;chromium.instance3126268;chromium.instance3170807;chromium.instance3196210;chromium.instance3242323;chromium.instance3342812;chromium.instance3409876;chromium.instance3485283;chromium.instance3553584;chromium.instance3668756;chromium.instance3755557;chromium.instance3852773;chromium.instance3992414;chromium.instance4003;chromium.instance4068792;chromium.instance4079251;chromium.instance432255;chromium.instance481989;chromium.instance5628;chromium.instance565613;chromium.instance574657;chromium.instance632307;chromium.instance7850;chromium.instance800993;chromium.instance8213;chromium.instance909274;chromium.instance9094;firefox.instance1000974;firefox.instance1002752;firefox.instance1014280;firefox.instance1080011;firefox.instance1137340;firefox.instance1171147;firefox.instance11855;firefox.instance1246615;firefox.instance1249206;firefox.instance1313990;firefox.instance1365618;firefox.instance1369147;firefox.instance1372234;firefox.instance1388149;firefox.instance1448397;firefox.instance1450154;firefox.instance1475331;firefox.instance1485;firefox.instance1537046;firefox.instance1601158;firefox.instance1607446;firefox.instance1609944;firefox.instance1611324;firefox.instance1645984;firefox.instance1654;firefox.instance1678;firefox.instance1705;firefox.instance1709513;firefox.instance1757;firefox.instance1791890;firefox.instance1803159;firefox.instance1804005;firefox.instance1837511;firefox.instance1844897;firefox.instance188836;firefox.instance1899325;firefox.instance1934863;firefox.instance1974;firefox.instance1998535;firefox.instance2041213;firefox.instance2046254;firefox.instance2064313;firefox.instance2064404;firefox.instance2127801;firefox.instance2177993;firefox.instance218484;firefox.instance21969;firefox.instance2223209;firefox.instance2267918;firefox.instance228682;firefox.instance229153;firefox.instance229739;firefox.instance2307917;firefox.instance2331485;firefox.instance2380811;firefox.instance2403881;firefox.instance2455725;firefox.instance2521824;firefox.instance2521881;firefox.instance2536;firefox.instance254867;firefox.instance2550036;firefox.instance2583608;firefox.instance2620383;firefox.instance264367;firefox.instance264660;firefox.instance2658751;firefox.instance2670816;firefox.instance2733;firefox.instance2754000;firefox.instance2860125;firefox.instance2864089;firefox.instance2904786;firefox.instance292850;firefox.instance2928646;firefox.instance294779;firefox.instance2959949;firefox.instance2974722;firefox.instance2997607;firefox.instance3004;firefox.instance3085872;firefox.instance3138705;firefox.instance3140423;firefox.instance3185858;firefox.instance3216251;firefox.instance3238242;firefox.instance3257915;firefox.instance3268693;firefox.instance3273486;firefox.instance3330090;firefox.instance3355344;firefox.instance3403431;firefox.instance3462044;firefox.instance3467296;firefox.instance3489522;firefox.instance3625300;firefox.instance363302;firefox.instance3657322;firefox.instance3687730;firefox.instance3688981;firefox.instance3690271;firefox.instance3743663;firefox.instance3824456;firefox.instance3839869;firefox.instance3879532;firefox.instance3932232;firefox.instance394572;firefox.instance3978463;firefox.instance3997630;firefox.instance405278;firefox.instance409365;firefox.instance45812;firefox.instance4599;firefox.instance48819;firefox.instance495864;firefox.instance514083;firefox.instance546630;firefox.instance553866;firefox.instance554677;firefox.instance587598;firefox.instance628598;firefox.instance632049;firefox.instance633382;firefox.instance641651;firefox.instance725496;firefox.instance73082;firefox.instance780560;firefox.instance784006;firefox.instance840622;firefox.instance849417;firefox.instance852014;firefox.instance863787;firefox.instance865619;firefox.instance878026;firefox.instance951451;firefox.instance963815;firefox.instance_1_1074;firefox.instance_1_2747;firefox.instance_1_49;firefox.instance_1_5458;firefox.instance_1_833;vlc"/>
+      <property name="known-players" type="string" value="Chromium;firefox;firefox-esr;vlc"/>
+    </property>
+    <property name="plugin-18" type="string" value="systray">
+      <property name="names-visible" type="array">
+        <value type="string" value="thunar"/>
+        <value type="string" value="vlc"/>
+        <value type="string" value="system-config-printer"/>
+        <value type="string" value="networkmanager applet"/>
+        <value type="string" value="ibus panel"/>
+        <value type="string" value="wicd-client.py"/>
+        <value type="string" value="simplescreenrecorder"/>
+        <value type="string" value="teams"/>
+        <value type="string" value="zoom"/>
+        <value type="string" value="slack"/>
+        <value type="string" value="cura-lulzbot"/>
+      </property>
+      <property name="names-ordered" type="array">
+        <value type="string" value="system-config-printer"/>
+        <value type="string" value="zoom"/>
+        <value type="string" value="mintupdate.py"/>
+        <value type="string" value="tray.py"/>
+        <value type="string" value="msm notifier"/>
+        <value type="string" value="blueman-tray"/>
+        <value type="string" value="networkmanager applet"/>
+        <value type="string" value="pamac-tray"/>
+      </property>
+      <property name="known-legacy-items" type="array">
+        <value type="string" value="slack"/>
+        <value type="string" value="wi-fi network connection “vs-2” active: vs-2 (63%)"/>
+        <value type="string" value="wi-fi network connection “vs-2” active: vs-2 (65%)"/>
+        <value type="string" value="system-config-printer"/>
+        <value type="string" value="udiskie"/>
+        <value type="string" value="ethernet network connection “wired connection 1” active"/>
+        <value type="string" value="thunar"/>
+        <value type="string" value="networkmanager applet"/>
+        <value type="string" value="ibus panel"/>
+      </property>
+      <property name="known-items" type="array">
+        <value type="string" value="qBittorrent"/>
+        <value type="string" value="nm-tray"/>
+        <value type="string" value="SimpleScreenRecorder"/>
+        <value type="string" value="chrome_status_icon_1"/>
+        <value type="string" value="QElectroTech"/>
+        <value type="string" value="obs"/>
+        <value type="string" value="cura-lulzbot"/>
+        <value type="string" value="vlc"/>
+        <value type="string" value="zoom"/>
+        <value type="string" value="Slack1"/>
+      </property>
+    </property>
+    <property name="plugin-19" type="string" value="start-here"/>
+    <property name="plugin-4" type="string" value="separator">
+      <property name="style" type="uint" value="0"/>
+      <property name="expand" type="bool" value="true"/>
+    </property>
+    <property name="plugin-6" type="string" value="separator">
+      <property name="style" type="uint" value="1"/>
+      <property name="expand" type="bool" value="false"/>
+    </property>
+  </property>
+</channel>

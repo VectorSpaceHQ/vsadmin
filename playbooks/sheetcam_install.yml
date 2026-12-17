@@ -1,4 +1,4 @@
-- hosts: computer-lab, office
+- hosts: computer-lab, office, cnc-routers
   become: yes
   become_method: su
   vars:
@@ -23,6 +23,19 @@
         --ui=stdio --noprompt --i-agree-to-all-licenses
         --destination /opt/sheetcam' /dev/null < /dev/null
       creates: /opt/sheetcam
+
+  # SheetCam bundles an old wxWidgets/GTK3 + OpenGL build that glitches as a
+  # native Wayland client (broken UI, no window icon). Force it through
+  # XWayland for every launch path (menu, terminal, desktop file).
+  # Runs on already-installed hosts too, and re-applies after a reinstall.
+  - name: SheetCAM force X11 backend (GDK_BACKEND) in launcher
+    ansible.builtin.lineinfile:
+      path: /opt/sheetcam/run-sheetcam
+      regexp: '^GDK_BACKEND='
+      line: 'GDK_BACKEND=x11 export GDK_BACKEND'
+      insertbefore: '^"\./SheetCamTNG-dev"'
+      firstmatch: true
+    tags: [sheetcam_x11]
 
   - name: SheetCAM ensure config directory exists
     file:

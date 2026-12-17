@@ -1,0 +1,53 @@
+---
+# Applies the FreeCAD multi-user lock-file workaround (see
+# https://github.com/FreeCAD/FreeCAD/issues/32605) by giving every user
+# with an NFS home directory under /vsfs01/home their own TMPDIR, created
+# and exported from their ~/.profile.
+#
+# NOTE: these are LDAP/SSSD-backed accounts whose home dirs live on NFS.
+# `getent passwd` (no key) only ENUMERATES the passwd database, and most
+# SSSD configs disable enumeration even though direct per-user lookups
+# work fine - so listing "all users" via getent silently returns only
+# local accounts. Instead, we treat each top-level directory under
+# frc_home_root as a user account, which matches reality regardless of
+# what SSSD is willing to enumerate.
+#
+# Usage:
+#   ansible-playbook -i inventory freecad-tmpdir-fix.yml --become
+
+- name: Configure per-user TMPDIR for FreeCAD lock-file fix
+  hosts: 10.0.0.80
+  become: true
+  become_method: su
+  vars:
+    frc_home_root: /vsfs01/home
+    frc_exclude_dirs:
+      - lost+found
+
+  tasks:
+    - name: Discover per-user home directories under frc_home_root
+      ansible.builtin.find:
+        paths: "{{ frc_home_root }}"
+        file_type: directory
+        recurse: false
+      register: frc_home_listing
+
+    - name: Build username -> home directory map from discovered directories
+      ansible.builtin.set_fact:
+        frc_home_dirs: "{{ (frc_home_dirs | default({})) | combine({(item.path | basename): item.path}) }}"
+      loop: "{{ frc_home_listing.files }}"
+      loop_control:
+        label: "{{ item.path }}"
+      when: (item.path | basename) not in frc_exclude_dirs
+
+    - name: Ensure TMPDIR fix block is present in each user's ~/.profile
+      ansible.builtin.blockinfile:
+        path: "{{ frc_home_dirs[item] }}/.bashrc"
+        create: true
+        owner: "{{ item }}"
+        mode: "0644"
+        marker: "# {mark} ANSIBLE MANAGED BLOCK - FreeCAD per-user TMPDIR fix"
+        block: |
+          mkdir -p -m 700 "/tmp/{{ item }}"
+          export TMPDIR="/tmp/{{ item }}"
+      loop: "{{ (frc_home_dirs | default({})).keys() | list }}"

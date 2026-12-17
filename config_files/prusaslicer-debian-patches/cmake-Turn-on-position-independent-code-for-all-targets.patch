@@ -1,0 +1,25 @@
+From: Andreas Schneider <asn@cryptomilk.org>
+Date: Fri, 20 Dec 2024 20:49:23 +0100
+Subject: cmake: Turn on position independent code for all targets
+
+Origin: https://github.com/prusa3d/PrusaSlicer/pull/13810
+Bug: https://github.com/prusa3d/PrusaSlicer/pull/13694
+Forwarded: yes
+---
+ CMakeLists.txt | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 1db34b4..5755d12 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -23,6 +23,9 @@ if (NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+   set(CMAKE_BUILD_TYPE "Release" CACHE STRING "Build type (default Release)" FORCE)
+ endif()
+ 
++# This enables -fPIC for shared libaries and -fpie for binaries
++set(CMAKE_POSITION_INDEPENDENT_CODE ON)
++
+ if(DEFINED ENV{SLIC3R_STATIC})
+         set(SLIC3R_STATIC_INITIAL $ENV{SLIC3R_STATIC})
+ else()

@@ -1,0 +1,48 @@
+From: Chow Loong Jin <hyperair@debian.org>
+Date: Fri, 25 Feb 2022 15:21:38 +0800
+Subject: Drop -lcereal
+
+libcereal in Debian has become a header-only library, so drop the link
+---
+ src/CMakeLists.txt           | 2 +-
+ src/libslic3r/CMakeLists.txt | 1 -
+ src/slic3r/CMakeLists.txt    | 1 -
+ 3 files changed, 1 insertion(+), 3 deletions(-)
+
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index ae7d061..e6423e9 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -142,7 +142,7 @@ if (NOT WIN32 AND NOT APPLE)
+ endif ()
+ 
+ 
+-target_link_libraries(PrusaSlicer PRIVATE libslic3r libcereal slic3r-arrange-wrapper libseqarrange stb_image)
++target_link_libraries(PrusaSlicer PRIVATE libslic3r slic3r-arrange-wrapper libseqarrange stb_image)
+ 
+ if (APPLE)
+ #    add_compile_options(-stdlib=libc++)
+diff --git a/src/libslic3r/CMakeLists.txt b/src/libslic3r/CMakeLists.txt
+index 777744b..fdf01fe 100644
+--- a/src/libslic3r/CMakeLists.txt
++++ b/src/libslic3r/CMakeLists.txt
+@@ -626,7 +626,6 @@ find_package(nlohmann_json REQUIRED)
+ target_link_libraries(libslic3r PRIVATE
+     sla_time_estimate
+     libnest2d
+-    libcereal
+     boost_libs
+     clipper
+     libexpat
+diff --git a/src/slic3r/CMakeLists.txt b/src/slic3r/CMakeLists.txt
+index 71efa5d..e2ca0c7 100644
+--- a/src/slic3r/CMakeLists.txt
++++ b/src/slic3r/CMakeLists.txt
+@@ -456,7 +456,6 @@ target_link_libraries(
+     libslic3r
+     slic3r-arrange-wrapper
+     avrdude
+-    libcereal
+     imgui
+     libvgcode
+     GLEW::GLEW

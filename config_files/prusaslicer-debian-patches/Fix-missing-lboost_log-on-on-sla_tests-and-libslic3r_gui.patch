@@ -1,0 +1,37 @@
+From: Chow Loong Jin <hyperair@debian.org>
+Date: Mon, 23 Sep 2024 12:26:56 +0800
+Subject: Fix missing -lboost_log on on sla_tests and libslic3r_gui
+
+BOOST_LOG_TRIVIAL is used in these modules, but boost logs weren't linked so ld
+throws undefined references to various boost::log:: symbols.
+---
+ src/slic3r/CMakeLists.txt      | 2 ++
+ tests/sla_print/CMakeLists.txt | 2 +-
+ 2 files changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/slic3r/CMakeLists.txt b/src/slic3r/CMakeLists.txt
+index c9241c2..18750fe 100644
+--- a/src/slic3r/CMakeLists.txt
++++ b/src/slic3r/CMakeLists.txt
+@@ -472,6 +472,8 @@ target_link_libraries(
+     boost_headeronly
+     ${CRYPTO_LIBRARIES}
+     ${SSL_LIBRARIES}
++    boost_headeronly
++    boost_libs
+ )
+ 
+ if (MSVC)
+diff --git a/tests/sla_print/CMakeLists.txt b/tests/sla_print/CMakeLists.txt
+index 26151ad..6dc832c 100644
+--- a/tests/sla_print/CMakeLists.txt
++++ b/tests/sla_print/CMakeLists.txt
+@@ -15,7 +15,7 @@ add_executable(${_TEST_NAME}_tests ${_TEST_NAME}_tests_main.cpp
+     )
+ 
+ # mold linker for successful linking needs also to link TBB library and link it before libslic3r.
+-target_link_libraries(${_TEST_NAME}_tests test_common TBB::tbb TBB::tbbmalloc libslic3r)
++target_link_libraries(${_TEST_NAME}_tests test_common TBB::tbb TBB::tbbmalloc libslic3r boost_headeronly boost_libs)
+ set_property(TARGET ${_TEST_NAME}_tests PROPERTY FOLDER "tests")
+ 
+ if (WIN32)

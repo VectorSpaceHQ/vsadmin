@@ -1,0 +1,4 @@
+# Managed by Ansible: playbooks/spamassassin_vm.yml
+# Listens only on loopback; --allow-tell is required for spamc -L learning.
+OPTIONS="--username=debian-spamd --groupname=debian-spamd --helper-home-dir=/var/lib/spamassassin --create-prefs --max-children 2 --listen=127.0.0.1 --allowed-ips=127.0.0.1 --allow-tell --nouser-config"
+PIDFILE="/run/spamd.pid"

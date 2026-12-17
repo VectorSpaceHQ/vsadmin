@@ -17,18 +17,22 @@
       model/obj: freecad-latest.desktop
       model/iges: freecad-latest.desktop
 
+  # The source build uses FreeCAD's recommended Pixi procedure:
+  # https://www.freecad.org/dev/setup/build/
+  #   pixi run configure
+  #   pixi run build
+  #   pixi run freecad
+  # Pixi provides the compiler, Qt, OCCT, Python and the rest of the build
+  # dependencies from conda-forge, so no Debian build dependencies are needed.
   tasks:
-  # - name: FreeCAD clean build
-  #   command: rm -rf /opt/freecad-source/build
-
   - name: Check if freecad source dir exists
     stat:
       path: /opt/freecad-source
     register: stat_result
 
-  - name: Check if freecad build directory exists
+  - name: Check if pixi FreeCAD build exists
     stat:
-      path: /opt/freecad-source/build/bin/FreeCAD
+      path: /opt/freecad-source/build/relWithDebInfo/bin/FreeCAD
     register: build_result
 
 # If no Freecad directory
@@ -45,85 +49,41 @@
     when: not build_result.stat.exists
     command: chdir=/opt/freecad-source/ git clean -df
 
-  - name: "make build directory"
-    when: not build_result.stat.exists
-    ansible.builtin.file:
-      path: /opt/freecad-source/build
-      state: directory
-
-  - name: "Install FreeCAD dependencies"
-    apt:
-      name: ['freecad']
-      state: build-dep
-
-  - name: "Install more FreeCAD dependencies"
+  - name: "Install base tools needed to install pixi"
     apt:
       name:
-        - libtool
-        - lsb-release
-        - cmake
-        - build-essential
-        - libboost-dev
-        - libboost-date-time-dev
-        - libboost-filesystem-dev
-        - libboost-graph-dev
-        - libboost-iostreams-dev
-        - libboost-program-options-dev
-        - libboost-python-dev
-        - libboost-regex-dev
-        - libboost-serialization-dev
-        - libboost-thread-dev
-        - libeigen3-dev
-        - libgts-bin
-        - libgts-dev
-        - libkdtree++-dev
-        - libmedc-dev
-        - libopencv-dev
-        - libproj-dev
-        - libvtk9-dev
-        - libx11-dev
-        - libxerces-c-dev
-        - libyaml-cpp-dev
-        - libzipios++-dev
-        - libpcl-dev
-        - pybind11-dev
-        - qt6-base-dev
-        - qt6-svg-dev
-        - qt6-tools-dev
-        - qt6-webengine-dev
-        - libpyside6-dev
-        - libshiboken6-dev
-        - pyside6-tools
-        - pyqt6-dev-tools
-        - python3-dev
-        - python3-lark
-        - python3-matplotlib
-        - python3-packaging
-        - python3-pivy
-        - python3-ply
-        - python3-pyside6.qtcore
-        - python3-pyside6.qtgui
-        - python3-pyside6.qtnetwork
-        - python3-pyside6.qtsvg
-        - python3-pyside6.qtwebchannel
-        - python3-pyside6.qtwebenginecore
-        - python3-pyside6.qtwebenginequick
-        - python3-pyside6.qtwebenginewidgets
-        - python3-pyside6.qtwidgets
-        - python3-pyside6.qtsvgwidgets
-        - libharfbuzz-dev
-        - libxkbcommon-dev
-        - libcups2-dev
+        - git
+        - curl
+        - ca-certificates
       state: present
       update_cache: yes
 
-  - name: "Go to build directory and cmake"
-    when: not build_result.stat.exists
-    command: chdir=/opt/freecad-source/build cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS_RELEASE="-O2 -march=native -DNDEBUG" -DFREECAD_USE_PCH=ON -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF ../
+  - name: "Install pixi (system-wide)"
+    ansible.builtin.shell:
+      cmd: |
+        set -eu
+        curl -fsSL https://pixi.sh/install.sh | env PIXI_HOME=/usr/local PIXI_NO_PATH_UPDATE=1 PIXI_NO_TELEMETRY=1 sh
+        /usr/local/bin/pixi --version
+      executable: /bin/bash
+      creates: /usr/local/bin/pixi
+    environment:
+      PIXI_NO_TELEMETRY: "1"
 
-  - name: "make"
+  - name: "Configure FreeCAD with pixi"
     when: not build_result.stat.exists
-    command: chdir=/opt/freecad-source/build make -j8
+    ansible.builtin.command:
+      cmd: /usr/local/bin/pixi run configure
+      chdir: /opt/freecad-source
+    environment:
+      PIXI_NO_TELEMETRY: "1"
+
+  - name: "Build FreeCAD with pixi"
+    when: not build_result.stat.exists
+    ansible.builtin.command:
+      cmd: /usr/local/bin/pixi run build
+      chdir: /opt/freecad-source
+    environment:
+      PIXI_NO_TELEMETRY: "1"
 
   - name: "Install FreeCAD desktop file"
     copy:
@@ -191,9 +151,17 @@
       path: /opt/{{ freecad_appimage }}
       mode: "a+x"
 
+  # The "Share FreeCAD CAM machines" play below extracts the AppImage to <name>.extracted and
+  # points this link at its AppRun. Keep that choice here too, or every full run would flip
+  # the link back and forth.
+  - name: Check whether this AppImage has already been extracted
+    ansible.builtin.stat:
+      path: "/opt/{{ freecad_appimage | regex_replace('[.]AppImage$', '') }}.extracted/AppRun"
+    register: freecad_extracted
+
   - name: Create symbolic link
     ansible.builtin.file:
-      src: /opt/{{ freecad_appimage }}
+      src: "{{ ('/opt/' ~ (freecad_appimage | regex_replace('[.]AppImage$', '')) ~ '.extracted/AppRun') if freecad_extracted.stat.exists else ('/opt/' ~ freecad_appimage) }}"
       dest: /opt/freecad-official
       state: link
 
@@ -204,15 +172,17 @@
       owner: root
 
   - name: Install Techdraw Templates
+    when: build_result.stat.exists or not ansible_check_mode
     copy:
       src: ../config_files/VS_Letter_Landscape_BotRight.svg
-      dest: /opt/freecad-source/build/share/Mod/TechDraw/Templates/
+      dest: /opt/freecad-source/build/relWithDebInfo/share/Mod/TechDraw/Templates/
       owner: root
 
   - name: Install Techdraw Templates2
+    when: build_result.stat.exists or not ansible_check_mode
     copy:
       src: ../config_files/VS_FRC_USLetter_Landscape1_V2.svg
-      dest: /opt/freecad-source/build/share/Mod/TechDraw/Templates/
+      dest: /opt/freecad-source/build/relWithDebInfo/share/Mod/TechDraw/Templates/
       owner: root
 
   - name: Spacemouse support for CAD
@@ -292,6 +262,200 @@
   - name: Update MIME database
     ansible.builtin.command: update-mime-database /usr/share/mime
 
+  - name: Update desktop database
+    ansible.builtin.command: update-desktop-database /usr/share/applications
+#############################################################################################
+# Share the Vector Space CAM machines (config_files/freecad-machines/machines/*.fcm) with every
+# FreeCAD user.
+#
+# FreeCAD's CAM Job picker lists only the user's own <user data>/CamAssets/Machines folder, and
+# home directories are one NFS share, so copying files into homes would miss new accounts and
+# depend on the FreeCAD version folder name (v27-1 today). Instead:
+#   1. the official AppImage is extracted to /opt/<name>.extracted (the AppImage's own mount is
+#      read-only, so nothing can be added to it);
+#   2. a small FreeCAD module, Mod/VS_Machines/Init.py, runs at startup and copies each shared
+#      machine into the user's CamAssets/Machines if they have no file of that name. It never
+#      overwrites a file and never re-adds a machine the user deleted;
+#   3. /opt/freecad-official points at the extracted AppRun.
+# To add or change a machine: edit the .fcm files in config_files/freecad-machines/machines/ and
+# run:  ansible-playbook -i hosts playbooks/freecad_install.yml --tags freecad_machines
+# A changed machine only reaches users who have not yet received that file name.
+# Works from whatever /opt/freecad-official currently points at, so it never upgrades FreeCAD.
+- name: Share FreeCAD CAM machines with all users
+  hosts: computer-lab, office, projectors
+  become: yes
+  become_method: su
+  tags: freecad_machines
+  vars:
+    fc_keep_extracted: 2     # newest extracted trees to keep (the current one is always kept)
+    fc_min_free_bytes: 6000000000
+
+  tasks:
+  - name: Look at the freecad-official link
+    ansible.builtin.stat:
+      path: /opt/freecad-official
+      follow: false
+    register: fc_link
+
+  - name: Refuse to continue unless freecad-official links to an official AppImage
+    ansible.builtin.assert:
+      that:
+        - fc_link.stat.islnk | default(false)
+        - (fc_link.stat.lnk_source | basename) is match('^(AppRun|FreeCAD_.*[.]AppImage)$')
+      fail_msg: "/opt/freecad-official is missing or does not point at a FreeCAD AppImage; run the install play first"
+
+  - name: Work out which AppImage is installed
+    ansible.builtin.set_fact:
+      fc_base: >-
+        {{ ((fc_link.stat.lnk_source | basename) == 'AppRun')
+           | ternary(fc_link.stat.lnk_source | dirname | basename | regex_replace('[.]extracted$', ''),
+                     fc_link.stat.lnk_source | basename | regex_replace('[.]AppImage$', '')) }}
+
+  - name: Set the AppImage and extracted-tree paths
+    ansible.builtin.set_fact:
+      fc_appimage: "/opt/{{ fc_base }}.AppImage"
+      fc_root: "/opt/{{ fc_base }}.extracted"
+
+  - name: Check the AppImage and any existing extracted tree
+    ansible.builtin.stat:
+      path: "{{ item }}"
+    loop:
+      - "{{ fc_appimage }}"
+      - "{{ fc_root }}/AppRun"
+    register: fc_stats
+
+  - name: Set extraction facts
+    ansible.builtin.set_fact:
+      fc_have_appimage: "{{ fc_stats.results[0].stat.exists }}"
+      fc_have_tree: "{{ fc_stats.results[1].stat.exists }}"
+
+  - name: Stop if there is nothing to extract
+    ansible.builtin.assert:
+      that: fc_have_appimage or fc_have_tree
+      fail_msg: "Neither {{ fc_appimage }} nor {{ fc_root }} exists"
+
+  - name: Free space on /opt (bytes)
+    ansible.builtin.command: df --output=avail -B1 /opt
+    register: fc_df
+    changed_when: false
+    check_mode: false
+    when: not fc_have_tree
+
+  - name: Require enough free space before extracting
+    ansible.builtin.assert:
+      that: (fc_df.stdout_lines[-1] | trim | int) > (fc_min_free_bytes | int)
+      fail_msg: "Less than {{ fc_min_free_bytes }} bytes free on /opt"
+    when: not fc_have_tree
+
+  - name: Extract the AppImage so its Mod directory can take a module
+    ansible.builtin.shell:
+      cmd: |
+        set -eu
+        T=$(mktemp -d /opt/.fc-extract.XXXXXX)
+        trap 'rm -rf "$T"' EXIT
+        cd "$T"
+        "{{ fc_appimage }}" --appimage-extract >/dev/null
+        test -x squashfs-root/AppRun
+        mv squashfs-root "{{ fc_root }}"
+      executable: /bin/bash
+      creates: "{{ fc_root }}/AppRun"
+
+  # The extraction keeps the AppImage's own modes, and many of its directories are 0700, which
+  # would stop every non-root user from starting FreeCAD. Make the tree readable by everyone.
+  - name: Make the extracted tree readable and traversable by all users
+    ansible.builtin.file:
+      path: "{{ fc_root }}"
+      recurse: yes
+      mode: "a+rX"
+    when: fc_have_tree or not ansible_check_mode
+
+  - name: Create the VS_Machines module directories
+    ansible.builtin.file:
+      path: "{{ fc_root }}/usr/Mod/VS_Machines/machines"
+      state: directory
+      owner: root
+      group: root
+      mode: "0755"
+    when: fc_have_tree or not ansible_check_mode
+
+  - name: Install the machine-seeding module
+    ansible.builtin.copy:
+      src: ../config_files/freecad-machines/Init.py
+      dest: "{{ fc_root }}/usr/Mod/VS_Machines/Init.py"
+      owner: root
+      group: root
+      mode: "0644"
+    when: fc_have_tree or not ansible_check_mode
+
+  - name: Install the shared CAM machine files
+    ansible.builtin.copy:
+      src: ../config_files/freecad-machines/machines/
+      dest: "{{ fc_root }}/usr/Mod/VS_Machines/machines/"
+      owner: root
+      group: root
+      mode: "0644"
+    when: fc_have_tree or not ansible_check_mode
+
+  - name: Point freecad-official at the extracted AppRun
+    ansible.builtin.file:
+      src: "{{ fc_root }}/AppRun"
+      dest: /opt/freecad-official
+      state: link
+    when: fc_have_tree or not ansible_check_mode
+
+  - name: Remove old extracted FreeCAD trees (keeps the newest few and any in use)
+    ansible.builtin.shell:
+      cmd: |
+        set -u
+        cur="{{ fc_root }}"
+        n=0
+        for d in $(ls -d /opt/FreeCAD_*.extracted 2>/dev/null | sort -r); do
+          n=$((n+1))
+          [ "$n" -le {{ fc_keep_extracted }} ] && continue
+          [ "$d" = "$cur" ] && continue
+          if pgrep -f -- "$d/" >/dev/null; then echo "kept (in use): $d"; continue; fi
+          rm -rf -- "$d" && echo "removed $d"
+        done
+      executable: /bin/bash
+    register: fc_prune
+    changed_when: "'removed ' in fc_prune.stdout"
+##########################################################################################################################################################################################
+# Hide the Debian-packaged FreeCAD (1.0.x) from every user's application menu if it is installed.
+# The menu entry is the package's
+# /usr/share/applications/org.freecad.FreeCAD.desktop. A local dpkg diversion moves it aside to
+# a name that is not a .desktop file and makes dpkg keep it there on package upgrades; editing
+# the file in place (NoDisplay=true) would be undone by the next freecad upgrade.
+# Users get FreeCAD from "FreeCAD Official" (and the source build's shortcut) instead.
+# To undo on a host:  dpkg-divert --local --rename --remove /usr/share/applications/org.freecad.FreeCAD.desktop
+- name: Hide the Debian FreeCAD package from application menus
+  hosts: computer-lab, office, projectors
+  become: yes
+  become_method: su
+  tags: hide_debian_freecad
+  vars:
+    deb_freecad_desktop: /usr/share/applications/org.freecad.FreeCAD.desktop
+
+  tasks:
+  - name: Check whether the package launcher is already diverted
+    ansible.builtin.command: dpkg-divert --list {{ deb_freecad_desktop }}
+    register: deb_divert
+    changed_when: false
+    check_mode: false
+
+  - name: Check that the package launcher exists
+    ansible.builtin.stat:
+      path: "{{ deb_freecad_desktop }}"
+    register: deb_desktop
+
+  - name: Divert the Debian FreeCAD launcher out of the menu directory
+    ansible.builtin.command: >-
+      dpkg-divert --local --rename
+      --divert {{ deb_freecad_desktop }}.distrib
+      --add {{ deb_freecad_desktop }}
+    when: deb_desktop.stat.exists and deb_divert.stdout == ''
+    notify: Update desktop database
+
+  handlers:
   - name: Update desktop database
     ansible.builtin.command: update-desktop-database /usr/share/applications
 #############################################################################################

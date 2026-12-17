@@ -1,0 +1,6 @@
+- hosts: clients
+  become: true
+  tasks:
+  - copy:
+      src: ../scripts/dmrc
+      dest: /etc/cron.daily/logout_users

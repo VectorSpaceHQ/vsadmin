@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=Fritzing
+GenericName=Fritzing
+Icon=/vsfs01/packages/fritzing/fritzing_icon.png
+Exec=/vsfs01/opt/fritzing
+Terminal=false
+Type=Application
+Categories=Engineering;
+

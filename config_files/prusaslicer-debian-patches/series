@@ -1,0 +1,12 @@
+Stop-building-test_voronoi.cpp.patch
+Drop-lcereal.patch
+Drop-OpenCASCADE-version-from-find_package.patch
+Add-missing-include-TDocStd_Document.hxx-in-OCCTWrapper.c.patch
+Fix-segfault-due-to-uninitialized-imgui-in-wxwidgets3.2.patch
+Update-OCCT_LIBS-list-to-be-compatible-with-OpenCASCADE-7.patch
+Link-against-libcrypto.patch
+compatibility-with-CGAL-6.0-and-5.6.x.patch
+Fix-missing-lboost_log-on-on-sla_tests-and-libslic3r_gui.patch
+cmake-Turn-on-position-independent-code-for-all-targets.patch
+Downgrade-Catch2-version-to-3.7.patch
+Workaround-missing-Z3-cmake-files.patch

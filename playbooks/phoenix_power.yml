@@ -1,0 +1,66 @@
+---
+# phoenix-router (10.0.0.131): Plasma power / lock timeouts for the local
+# vectorspace session. KDE's built-in lock default (5 min) was blanking the
+# screen far too soon. Values are read live by powerdevil/kscreenlocker.
+#
+#   ansible-playbook -i hosts playbooks/phoenix_power.yml -u root -e ansible_become=false
+- hosts: 10.0.0.131
+  become: false
+  vars:
+    pd: /home/vectorspace/.config/powerdevilrc
+    kl: /home/vectorspace/.config/kscreenlockerrc
+  tasks:
+    - name: Screen locks after 3 hours idle (minutes)
+      community.general.ini_file:
+        path: "{{ kl }}"
+        section: Daemon
+        option: Timeout
+        value: "180"
+        no_extra_spaces: true
+        owner: vectorspace
+        group: vectorspace
+        mode: "0600"
+
+    - name: Automatic locking stays enabled
+      community.general.ini_file:
+        path: "{{ kl }}"
+        section: Daemon
+        option: Autolock
+        value: "true"
+        no_extra_spaces: true
+        owner: vectorspace
+        group: vectorspace
+        mode: "0600"
+
+    - name: Display off 60 minutes idle while unlocked (existing value, kept explicit)
+      community.general.ini_file:
+        path: "{{ pd }}"
+        section: "AC][Display"
+        option: TurnOffDisplayIdleTimeoutSec
+        value: "3600"
+        no_extra_spaces: true
+        owner: vectorspace
+        group: vectorspace
+        mode: "0600"
+
+    - name: Display off 10 minutes after the 3 hour lock (190 min idle) once locked
+      community.general.ini_file:
+        path: "{{ pd }}"
+        section: "AC][Display"
+        option: TurnOffDisplayIdleTimeoutWhenLockedSec
+        value: "11400"
+        no_extra_spaces: true
+        owner: vectorspace
+        group: vectorspace
+        mode: "0600"
+
+    - name: Suspend after 5h51m idle (existing value, kept explicit)
+      community.general.ini_file:
+        path: "{{ pd }}"
+        section: "AC][SuspendAndShutdown"
+        option: AutoSuspendIdleTimeoutSec
+        value: "21060"
+        no_extra_spaces: true
+        owner: vectorspace
+        group: vectorspace
+        mode: "0600"

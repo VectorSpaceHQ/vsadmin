@@ -1,0 +1,10 @@
+- hosts: clients
+  become: yes
+  become_method: su
+  ignore_errors: true
+  tasks:
+    - name: VSCode
+      apt:
+        deb: '/vsfs01/home/aspontarelli/ansible/config_files/code_1.93.1-1726079302_amd64.deb'
+      environment:
+        ACCEPT_EULA: "y"
