@@ -1,0 +1,357 @@
+- hosts: office, computer-lab, projectors
+  become: yes
+  become_method: su
+  environment:
+    PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"  
+  tasks:
+
+  # ---------------------------------------------------------------------
+  # WARNING - per-user tasks (the commented-out ones below)
+  # These run as root against /vsfs01/home/<user>/..., which is one NFS
+  # share shared by every host. A task that creates or rewrites a file in a
+  # user's home WITHOUT owner/group leaves a root-owned file the user cannot
+  # edit (this hit ~780 accounts via kcminputrc/ksmserverrc/plasmanotifyrc,
+  # fixed 2026-12-17). Rules if you re-enable or add one:
+  #   * ini_file/lineinfile/blockinfile/copy/template (they can CREATE files):
+  #       owner: "{{ item.key }}"            # username from getent
+  #       group: "{{ item.value[2] }}"       # gid from getent
+  #     Leave mode unset so existing files keep theirs.
+  #   * replace only edits existing files and keeps their owner.
+  #   * Prefer a system-wide default in /etc/xdg/<rc> (see the tasks at the
+  #     end of this file) over touching every home.
+  #   * Never run these with `become_user: root` to "fix" a user's file, and
+  #     run them from ONE host: the homes are shared, so 17 hosts repeat the
+  #     same work.
+  # ---------------------------------------------------------------------
+
+  # - name: Gather passwd database
+  #   ansible.builtin.getent:
+  #     database: passwd
+
+  # - name: Remove Discover from Plasma taskbar configs
+  #   ansible.builtin.replace:
+  #     path: "{{ item.value[4] }}/.config/plasma-org.kde.plasma.desktop-appletsrc"
+  #     regexp: ',?(applications:org\.kde\.discover\.desktop|preferred://discover)'
+  #     replace: ''
+  #   loop: "{{ ansible_facts.getent_passwd | dict2items }}"
+  #   when:
+  #     - item.value[4] is defined
+  #     - item.value[4].startswith('/vsfs01/home/')
+  #   failed_when: false
+  
+  # - name: Disable KDE logout confirmation countdown
+  #   community.general.ini_file:
+  #     path: "{{ item.value[4] }}/.config/ksmserverrc"
+  #     owner: "{{ item.key }}"
+  #     group: "{{ item.value[2] }}"
+  #     section: General
+  #     option: confirmLogout
+  #     value: "false"
+  #     no_extra_spaces: true
+  #   loop: "{{ ansible_facts.getent_passwd | dict2items }}"
+  #   when:
+  #     - item.value[4] is defined
+  #     - item.value[4].startswith('/vsfs01/home/')
+  #   failed_when: false
+
+  # - name: Set Plasma application launcher text
+  #   ansible.builtin.replace:
+  #     path: "{{ item.value[4] }}/.config/plasma-org.kde.plasma.desktop-appletsrc"
+  #     regexp: '(^menuLabel=).*'
+  #     replace: '\1Applications'
+  #   loop: "{{ ansible_facts.getent_passwd | dict2items }}"
+  #   when:
+  #     - item.value[4] is defined
+  #     - item.value[4].startswith('/vsfs01/home/')
+  #   failed_when: false
+    
+  # - name: Remove Plasma brightness applet
+  #   ansible.builtin.replace:
+  #     path: "{{ item.value[4] }}/.config/plasma-org.kde.plasma.desktop-appletsrc"
+  #     regexp: '\n?\[Containments\]\[\d+\]\[Applets\]\[\d+\]\nimmutability=1\nplugin=org\.kde\.plasma\.brightness\n'
+  #     replace: ''
+  #   loop: "{{ ansible_facts.getent_passwd | dict2items }}"
+  #   when:
+  #     - item.value[4] is defined
+  #     - item.value[4].startswith('/vsfs01/home/')
+  #   failed_when: false
+  
+  # - name: Remove brightness from system tray configuration
+  #   ansible.builtin.replace:
+  #     path: "{{ item.value[4] }}/.config/plasma-org.kde.plasma.desktop-appletsrc"
+  #     regexp: ',?org\.kde\.plasma\.brightness'
+  #     replace: ''
+  #   loop: "{{ ansible_facts.getent_passwd | dict2items }}"
+  #   when:
+  #     - item.value[4] is defined
+  #     - item.value[4].startswith('/vsfs01/home/')
+  #   failed_when: false
+
+
+  # - name: Remove Bluetooth applet from Plasma system tray
+  #   ansible.builtin.replace:
+  #     path: "{{ item.value[4] }}/.config/plasma-org.kde.plasma.desktop-appletsrc"
+  #     regexp: '\n?\[Containments\]\[\d+\]\[Applets\]\[\d+\]\nimmutability=1\nplugin=org\.kde\.plasma\.bluetooth\n'
+  #     replace: ''
+  #   loop: "{{ ansible_facts.getent_passwd | dict2items }}"
+  #   when:
+  #     - item.value[4] is defined
+  #     - item.value[4].startswith('/vsfs01/home/')
+  #   failed_when: false
+  
+  # - name: Remove Bluetooth from system tray lists
+  #   ansible.builtin.replace:
+  #     path: "{{ item.value[4] }}/.config/plasma-org.kde.plasma.desktop-appletsrc"
+  #     regexp: ',?org\.kde\.plasma\.bluetooth'
+  #     replace: ''
+  #   loop: "{{ ansible_facts.getent_passwd | dict2items }}"
+  #   when:
+  #     - item.value[4] is defined
+  #     - item.value[4].startswith('/vsfs01/home/')
+  #   failed_when: false
+
+  # - name: Remove shutdown suspend and hibernate from Plasma application launcher
+  #   ansible.builtin.replace:
+  #     path: "{{ item.value[4] }}/.config/plasma-org.kde.plasma.desktop-appletsrc"
+  #     regexp: '^systemFavorites=.*$'
+  #     replace: 'systemFavorites=reboot'
+  #   loop: "{{ ansible_facts.getent_passwd | dict2items }}"
+  #   when:
+  #     - item.value[4] is defined
+  #     - item.value[4].startswith('/vsfs01/home/')
+  #   failed_when: false
+  
+  # # - name: Disable power actions in KDE application menu
+  # #   ansible.builtin.blockinfile:
+  # #     path: "{{ ansible_env.HOME }}/.config/kdeglobals"
+  # #     create: true
+  # #     marker: "# {mark} ANSIBLE power action restrictions"
+  # #     block: |
+  # #       [KDE Action Restrictions]
+  # #       action/poweroff=false
+  # #       action/reboot=true
+  # #       action/shutdown=false
+  # #       action/suspend=false
+  # #       action/hibernate=false
+  # #       action/lock=false
+  # #       action/switch_user=false
+
+  # - name: Enable NumLock at Plasma login
+  #   ansible.builtin.ini_file:
+  #     path: "{{ item.value[4] }}/.config/kcminputrc"
+  #     owner: "{{ item.key }}"
+  #     group: "{{ item.value[2] }}"
+  #     section: Keyboard
+  #     option: NumLock
+  #     value: "0"
+  #     no_extra_spaces: true
+  #   loop: "{{ ansible_facts.getent_passwd | dict2items }}"
+  #   when:
+  #     - item.value[4] is defined
+  #     - item.value[4].startswith('/vsfs01/home/')
+  #   failed_when: false
+
+
+  # - name: Enable Plasma Do Not Disturb mode
+  #   ansible.builtin.ini_file:
+  #     path: "{{ item.value[4] }}/.config/plasmanotifyrc"
+  #     owner: "{{ item.key }}"
+  #     group: "{{ item.value[2] }}"
+  #     section: DoNotDisturb
+  #     option: Enabled
+  #     value: "true"
+  #     no_extra_spaces: true
+  #   loop: "{{ ansible_facts.getent_passwd | dict2items }}"
+  #   when:
+  #     - item.value[4] is defined
+  #     - item.value[4].startswith('/vsfs01/home/')
+  #   failed_when: false
+
+
+  - name: Ensure Plasma env directory exists
+    ansible.builtin.file:
+      path: /etc/xdg/plasma-workspace/env
+      state: directory
+      owner: root
+      group: root
+      mode: "0755"
+
+  - name: Install local cache env script
+    ansible.builtin.copy:
+      src: "{{ playbook_dir }}/../config_files/plasma-workspace/local-cache.sh"
+      dest: /etc/xdg/plasma-workspace/env/local-cache.sh
+      owner: root
+      group: root
+      mode: "0644"
+
+  # kwin_wayland intermittently starts ~0.1s before logind removes the lightdm
+  # greeter session, cannot take DRM master, and the whole desktop falls back
+  # to llvmpipe software rendering (CPUs pegged, UI crawls). Seen on tim,
+  # dustin and ben (AMD Phoenix2). Make kwin wait for the greeter to go.
+  - name: Ensure /usr/local/libexec exists
+    ansible.builtin.file:
+      path: /usr/local/libexec
+      state: directory
+      owner: root
+      group: root
+      mode: "0755"
+    tags: [kwin_drm_wait]
+
+  - name: Install kwin wait-for-greeter script
+    ansible.builtin.copy:
+      src: "{{ playbook_dir }}/../config_files/kwin-wait-greeter/vs-wait-greeter-gone"
+      dest: /usr/local/libexec/vs-wait-greeter-gone
+      owner: root
+      group: root
+      mode: "0755"
+    tags: [kwin_drm_wait]
+
+  - name: Ensure plasma-kwin_wayland user unit drop-in directory exists
+    ansible.builtin.file:
+      path: /etc/systemd/user/plasma-kwin_wayland.service.d
+      state: directory
+      owner: root
+      group: root
+      mode: "0755"
+    tags: [kwin_drm_wait]
+
+  - name: Make plasma-kwin_wayland wait for the lightdm greeter to exit
+    ansible.builtin.copy:
+      src: "{{ playbook_dir }}/../config_files/kwin-wait-greeter/10-wait-greeter.conf"
+      dest: /etc/systemd/user/plasma-kwin_wayland.service.d/10-wait-greeter.conf
+      owner: root
+      group: root
+      mode: "0644"
+    tags: [kwin_drm_wait]
+
+  # Plasma 6 shows a 30 second "Log Out" countdown screen unless
+  # ksmserverrc [General] confirmLogout=false. Per-user files on /vsfs01/home
+  # already have it, but accounts without one (e.g. local users, new users)
+  # get KDE's default (confirm). Set the system-wide default; a user's own
+  # ksmserverrc still takes precedence.
+  - name: KDE default - log out without confirmation screen
+    community.general.ini_file:
+      path: /etc/xdg/ksmserverrc
+      section: General
+      option: confirmLogout
+      value: "false"
+      no_extra_spaces: true
+      owner: root
+      group: root
+      mode: "0644"
+    tags: [kde_no_logout_confirm]
+
+  # Dolphin shows no previews for remote files (NFS/SMB/sftp) by default:
+  # kdeglobals [PreviewSettings] MaximumRemoteSize defaults to 0. Set the
+  # system-wide default to 10 MiB (10485760 bytes), which Dolphin shows as
+  # "Remote storage: files below 10 MiB". A user's own ~/.config/kdeglobals
+  # value still takes precedence.
+  - name: KDE default - Dolphin previews for remote files below 10 MiB
+    community.general.ini_file:
+      path: /etc/xdg/kdeglobals
+      section: PreviewSettings
+      option: MaximumRemoteSize
+      value: "10485760"
+      no_extra_spaces: true
+      owner: root
+      group: root
+      mode: "0644"
+    tags: [dolphin_remote_previews]
+
+  # Plasma 6 Overview effect (all windows zoom out) fires when the pointer hits
+  # the top-left screen corner: its kcfg default is BorderActivate=ElectricTopLeft.
+  # 9 is ElectricNone (KWin's ElectricBorder enum), i.e. no edge activates it.
+  # Overview stays available on its keyboard shortcut. System-wide default only:
+  # a user's own ~/.config/kwinrc value still takes precedence (only beggleston has
+  # one, and it already says 9). Running sessions pick it up at next login.
+  - name: KDE default - no screen corner activates Overview
+    community.general.ini_file:
+      path: /etc/xdg/kwinrc
+      section: Effect-overview
+      option: BorderActivate
+      value: "9"
+      no_extra_spaces: true
+      owner: root
+      group: root
+      mode: "0644"
+    tags: [kde_no_overview_corner]
+
+  # Plasma's screen locker kcfg default is [Daemon] Timeout=5 (minutes), which
+  # locks lab desktops after 5 idle minutes. Set the system-wide default to 15.
+  # A user's own ~/.config/kscreenlockerrc still takes precedence (2 accounts
+  # already set 15). Running sessions pick it up at next login.
+  - name: KDE default - lock screen after 15 minutes idle
+    community.general.ini_file:
+      path: /etc/xdg/kscreenlockerrc
+      section: Daemon
+      option: Timeout
+      value: "15"
+      no_extra_spaces: true
+      owner: root
+      group: root
+      mode: "0644"
+    tags: [kde_lock_timeout]
+
+
+# ---------------------------------------------------------------------------
+# Lab power policy (polkit). Replaces the old xfce.yml task of the same name;
+# polkit is desktop-independent, so this applies to Plasma and any other DE.
+# Separate play from the one above because the host list differs: it also
+# covers the lasers, which carry the rule but are not in the Plasma play.
+# Apply on its own (no sudo/su prompts needed with the root ssh key):
+#   ansible-playbook -i hosts playbooks/kde.yml --tags lab_power_polkit \
+#       -u root -e ansible_become=false
+# ---------------------------------------------------------------------------
+- hosts: office, computer-lab, projectors, lasers
+  become: yes
+  become_method: su
+  tasks:
+
+  # Lab desktops: LDAP admins may use any power action; other users may reboot
+  # but not power off, halt, suspend or hibernate. Members must be allowed
+  # reboot explicitly, AND reboot-multiple-sessions: systemd-logind asks for
+  # reboot-multiple-sessions whenever any OTHER user has a login session open
+  # (e.g. someone logged in on tty1 or an ssh session), so denying it made the
+  # desktop's Restart button fail for members whenever another user was logged
+  # in. Kept to ES5 syntax (polkit 126 uses Duktape): no let/const/arrows.
+  - name: Install lab polkit power restrictions
+    copy:
+      dest: /etc/polkit-1/rules.d/49-lab-power.rules
+      owner: root
+      group: root
+      mode: '0644'
+      content: |
+        // Managed by ansible (kde.yml).
+        // Lab desktops: admins may do any power action; members may reboot
+        // (also with other users' sessions open) but not shut down, halt,
+        // suspend or hibernate.
+        polkit.addRule(function(action, subject) {
+            var id = action.id;
+            var admin = subject.isInGroup("sudo") || subject.isInGroup("admins");
+
+            if (id == "org.freedesktop.login1.lock-sessions") {
+                return polkit.Result.YES;
+            }
+
+            // Reboot from an active local session, including when logind asks
+            // for reboot-multiple-sessions because other users are logged in.
+            if (id == "org.freedesktop.login1.reboot" ||
+                id == "org.freedesktop.login1.reboot-multiple-sessions") {
+                if (admin || (subject.local && subject.active)) {
+                    return polkit.Result.YES;
+                }
+                return polkit.Result.NO;
+            }
+
+            if (id.indexOf("org.freedesktop.login1.power-off") == 0 ||
+                id.indexOf("org.freedesktop.login1.reboot") == 0 ||
+                id.indexOf("org.freedesktop.login1.halt") == 0 ||
+                id.indexOf("org.freedesktop.login1.suspend") == 0 ||
+                id.indexOf("org.freedesktop.login1.hibernate") == 0) {
+                if (admin) {
+                    return polkit.Result.YES;
+                }
+                return polkit.Result.NO;
+            }
+        });
+    tags: [lab_power_polkit]

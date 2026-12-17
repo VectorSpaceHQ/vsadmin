@@ -25,11 +25,11 @@
 - name: FRC configurations
   ansible.builtin.import_playbook: frc.yml
 
-- name: Customize XFCE
-  ansible.builtin.import_playbook: xfce.yml
+- name: Customize KDE and lab power policy
+  ansible.builtin.import_playbook: kde.yml
 
 - name: Auto logout idle users
-  ansible.builtin.import_playbook: idle_logout.yml
+  ansible.builtin.import_playbook: idle-logout.yml
 
 # - name: FreeCAD install
 #   ansible.builtin.import_playbook: freecad_install.yml
