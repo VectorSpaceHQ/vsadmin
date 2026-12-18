@@ -7,9 +7,10 @@ mf = importlib.util.module_from_spec(spec); spec.loader.exec_module(mf)
 import logging; logging.basicConfig(level=logging.WARNING)
 mf.log.setLevel(logging.CRITICAL)
 
-def mk(frm, subj, body="hello", reply=False, html=False):
+def mk(frm, subj, body="hello", reply=False, html=False, auth=None):
     m = email.message.EmailMessage(); m["From"] = frm; m["Subject"] = subj; m["To"] = "info@vector-space.org"
     if reply: m["In-Reply-To"] = "<x@y>"
+    for a in ([auth] if isinstance(auth, str) else (auth or [])): m["Authentication-Results"] = a
     m.set_content(body, subtype="html" if html else "plain"); return m.as_bytes()
 
 class Stub:
@@ -40,10 +41,11 @@ class Stub:
     def append(self, *a): raise AssertionError("triage must not APPEND")
     def expunge(self): raise AssertionError("triage must not expunge")
 
-def run(stub, answers, *, dry=False, tcfg=None, state=None, prompt=True):
+def run(stub, answers, *, dry=False, tcfg=None, state=None, prompt=True, vendors=None):
     d = tempfile.mkdtemp(); pf = os.path.join(d, "p.txt"); open(pf, "w").write("PROMPT")
+    if vendors is not None: open(os.path.join(d, "vendors.txt"), "w").write(vendors)
     cfg = {"inbox": "INBOX", "state_file": os.path.join(d, "state.json" + (".dryrun" if dry else "")),
-           "triage": dict({"enabled": True, "live": True, "prompt_file": pf if prompt else d + "/missing", "trusted_domains": ["vector-space.org"]}, **(tcfg or {}))}
+           "triage": dict({"enabled": True, "live": True, "prompt_file": pf if prompt else d + "/missing", "trusted_domains": ["vector-space.org"], "known_vendors_file": os.path.join(d, "vendors.txt")}, **(tcfg or {}))}
     st = state or {"uidvalidity": {"INBOX": "7"}, "checked": {"INBOX": sorted(stub.inbox)}, "learned": {}, "triaged": {}, "triage_fail": {}}
     mf.DRY_RUN = dry
     calls = []
@@ -121,6 +123,29 @@ res += [ok(rc == 0 and len(recs) == 6 and not s.moves, "live=false: dry run stil
 # 10c. server without MOVE after login: refuse, never fall back to copy+delete
 s = Stub(inbox, sent_to={"f@x.org"}); s.has_move = False; rc, st, recs, calls = run(s, list(ans))
 res += [ok(rc == 1 and not s.moves, "no MOVE capability: live run stops, nothing moved")]
+# 10d. known vendors: keep/vendor levels, authentication required, topmost Zoho header decides
+A_ANTH = "mx.zohomail.com; dkim=pass; spf=pass (zohomail.com: domain of em1.mail.anthropic.com designates 1.2.3.4 as permitted sender) smtp.mailfrom=x@em1.mail.anthropic.com; dmarc=pass(p=reject dis=none) header.from=mail.anthropic.com"
+A_OM = "mx.zohomail.com; spf=pass (zohomail.com: domain of omtech.com designates 1.2.3.4 as permitted sender) smtp.mailfrom=info@omtech.com"
+A_STEP = "mx.zohomail.com; spf=pass (zohomail.com: domain of omc-stepperonline.com designates 1.2.3.4 as permitted sender) smtp.mailfrom=order@omc-stepperonline.com"
+A_FAIL = "mx.zohomail.com; dkim=fail; spf=fail (zohomail.com: domain of mail.anthropic.com does not designate 1.2.3.4 as permitted sender); dmarc=fail(p=reject dis=none) header.from=mail.anthropic.com"
+vend = "anthropic.com keep   # named by user\nomtech.com\nomc-stepperonline.com   # comment\n"
+vin = {21: mk("Anthropic <no-reply@mail.anthropic.com>", "Your secure link", auth=A_ANTH),
+       22: mk("Anthropic <no-reply@mail.anthropic.com>", "Fake secure link"),
+       23: mk("StepperOnline <order@omc-stepperonline.com>", "Back in stock", auth=A_STEP),
+       24: mk("OMTech <info@omtech.com>", "Re: Abandoned Call", reply=True, auth=A_OM),
+       25: mk("Evil <x@evil.ru>", "Hi", auth=A_ANTH),
+       26: mk("Anthropic <no-reply@mail.anthropic.com>", "Forged pass below Zoho's fail", auth=[A_FAIL, A_ANTH])}
+s = Stub(vin)   # asked newest first: 26, 25, 24, 23, 22 (21 is a keep vendor: never asked)
+rc, st, recs, calls = run(s, [("scam", .9, "a"), ("pitch", .9, "b"), ("pitch", .9, "c"), ("marketing", .9, "d"), ("scam", .9, "e")], vendors=vend)
+res += [ok(sorted(s.moves) == [(22, "Review-Scam"), (23, "Marketing"), (25, "Review-Pitch"), (26, "Review-Scam")], "vendors: unauthenticated, mismatched and forged-below-Zoho senders are NOT exempt: %s" % sorted(s.moves)),
+        ok(21 in s.inbox and 24 in s.inbox, "vendors: keep vendor and vendor-called-pitch both stay in the inbox"),
+        ok(len(calls) == 5, "vendors: keep vendor never sent to the model (%d calls)" % len(calls)),
+        ok(any(r["uid"] == 24 and r.get("model_category") == "pitch" and r["category"] == "personal" for r in recs), "vendors: override recorded in the audit with the model's original verdict")]
+s = Stub({21: vin[21]}); rc, st, recs, calls = run(s, [("scam", .9, "x")])
+res += [ok(rc == 0 and s.moves == [(21, "Review-Scam")], "no vendors file: nothing exempt, no crash")]
+import email as _e0, email.policy as _p0
+res += [ok(mf.authenticated_sender_domain(_e0.message_from_bytes(vin[21], policy=_p0.default)) == "anthropic.com" and mf.authenticated_sender_domain(_e0.message_from_bytes(vin[22], policy=_p0.default)) is None, "authenticated_sender_domain: DMARC pass -> domain, no header -> None"),
+        ok(mf.reg_domain("a.b.example.co.uk") == "example.co.uk" and mf.reg_domain("mail.anthropic.com") == "anthropic.com", "reg_domain handles subdomains and co.uk")]
 # 11. real parser on a few bodies
 raw = mk("A <a@b.com>", "Subj", "<html><style>p{}</style><body><p>Hello&amp;&nbsp;world</p></body></html>", html=True)
 import email as _e, email.policy as _p

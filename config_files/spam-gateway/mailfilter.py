@@ -313,6 +313,8 @@ TRIAGE_DEFAULTS = {
     "url": "http://127.0.0.1:11434/api/chat",
     "model": "qwen2.5:7b",
     "prompt_file": "/etc/mailfilter/triage_prompt.txt",
+    # sender domains the organization does business with; see load_vendors()
+    "known_vendors_file": "/etc/mailfilter/known_vendors.txt",
     "max_age_days": 3,          # only mail this recent is ever triaged
     "time_budget_s": 200,
     "request_timeout_s": 180,
@@ -337,6 +339,65 @@ def server_caps(imap):
     except (imaplib.IMAP4.error, OSError):
         pass
     return {str(c).upper() for c in imap.capabilities}
+
+
+TWO_LEVEL = ("co", "com", "org", "net", "gov", "edu", "ac")
+
+
+def reg_domain(host):
+    """Registered domain: last two labels (three for co.uk-style names)."""
+    p = host.lower().strip(".").split(".")
+    if len(p) >= 3 and len(p[-1]) == 2 and p[-2] in TWO_LEVEL:
+        return ".".join(p[-3:])
+    return ".".join(p[-2:])
+
+
+def load_vendors(path):
+    """known_vendors file -> {registered domain: 'keep' | 'vendor'}.
+    Lines: 'example.com' or 'example.com keep   # comment'.
+    keep   = mail from this sender is never moved and the model is not asked.
+    vendor = the model may still file it as marketing, but can never call it
+             a pitch or a scam."""
+    out = {}
+    try:
+        with open(path) as f:
+            for line in f:
+                words = line.split("#", 1)[0].split()
+                if words:
+                    out[reg_domain(words[0])] = ("keep" if "keep" in words[1:]
+                                                 else "vendor")
+    except FileNotFoundError:
+        pass
+    except OSError as e:
+        log.warning("known vendors file %s unreadable (%s); no vendor "
+                    "exemptions", path, e)
+    return out
+
+
+def authenticated_sender_domain(msg):
+    """Registered domain of the From address, but only when Zoho's own
+    receiving server vouches for it: DMARC pass for that domain, or SPF pass
+    for a domain aligned with the From domain. Only the topmost
+    Authentication-Results header counts (Zoho adds its own last, so it sits
+    on top; copies a sender supplies are below it)."""
+    vals = msg.get_all("Authentication-Results") or []
+    if not vals:
+        return None
+    ar = " ".join(str(vals[0]).split())
+    if not ar.lower().startswith("mx.zohomail.com"):
+        return None
+    addr = email.utils.parseaddr(hdr(msg, "From", 200))[1].lower()
+    if "@" not in addr:
+        return None
+    dom = reg_domain(addr.rsplit("@", 1)[1])
+    m = re.search(r"dmarc=pass.*?header\.from=([\w.-]+)", ar, re.I)
+    if m and reg_domain(m.group(1)) == dom:
+        return dom
+    m = re.search(r"spf=pass \(zohomail\.com: domain of ([\w.-]+) designates",
+                  ar, re.I)
+    if m and reg_domain(m.group(1)) == dom:
+        return dom
+    return None
 
 
 class TriageDown(Exception):
@@ -486,6 +547,8 @@ def do_triage(imap, cfg, state):
     todo = [u for u in recent if u in checked and u not in done]
     fails = state["triage_fail"].setdefault(inbox, {})
     trusted = {d.lower() for d in tcfg["trusted_domains"]}
+    vendors = load_vendors(tcfg["known_vendors_file"])
+    log.info("triage: %d known vendor domain(s) loaded", len(vendors))
     cache, counts = {}, collections.Counter()
     started = time.monotonic()
 
@@ -510,8 +573,12 @@ def do_triage(imap, cfg, state):
                "date": hdr(msg, "Date", 40),
                "reply_header": bool(hdr(msg, "In-Reply-To")), "exempt": None}
         t0 = time.monotonic()
+        vendor_dom = authenticated_sender_domain(msg)
+        vendor_level = vendors.get(vendor_dom) if vendor_dom else None
         if addr.rsplit("@", 1)[-1] in trusted:
             rec["exempt"] = "trusted domain"
+        elif vendor_level == "keep":
+            rec["exempt"] = "keep vendor " + vendor_dom
         elif tcfg["skip_known_correspondents"] and known_correspondent(
                 imap, tcfg, addr, cache):
             rec["exempt"] = "known correspondent"
@@ -536,6 +603,13 @@ def do_triage(imap, cfg, state):
                     done.add(uid)
                     state["triaged"][inbox] = sorted(done)
                 continue
+            if vendor_level == "vendor" and cat in ("pitch", "scam"):
+                # a sender the organization does business with is never a
+                # pitch or a scam; the original verdict is kept in the audit
+                rec["model_category"] = cat
+                why = ("known vendor %s; model said %s: %s"
+                       % (vendor_dom, cat, why))[:100]
+                cat = "personal"
         dest = None if cat == "personal" else folders.get(cat)
         rec.update(category=cat, confidence=conf, reason=why, dest=dest,
                    secs=round(time.monotonic() - t0, 1), moved=False)

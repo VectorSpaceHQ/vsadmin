@@ -97,8 +97,3 @@
       dest: /usr/share/kio/servicemenus/
       owner: root
 
-  - name: Install openDS desktop shortcut
-    copy:
-      src: ../config_files/opends.desktop
-      dest: /usr/share/applications
-      owner: root
