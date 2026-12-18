@@ -2,15 +2,10 @@
   hosts: office, computer-lab, projectors
   become: true
   become_method: su
-  gather_facts: true
   tasks:
 
-  - name: Printing Fact Variables
-    debug:
-      msg: "The value of OS Family is {{ansible_os_family}}"
-
   - name: Enable openssh
-    systemd: state=started name=sshd.service enabled=yes
+    systemd: state=started name=ssh.service enabled=yes
 
   - name: Set authorized key for root
     authorized_key:
@@ -25,19 +20,17 @@
       key: "{{ lookup('file', '~/.ssh/id_rsa.pub') }}"
 
   - name: setup locale in /etc/environment. fixes scp tab complete bug
-    when: ansible_os_family == "Debian" and ansible_distribution != 'Ubuntu'
     copy:
       src: ../config_files/environment
       dest: /etc/environment
       owner: root
 
   - name: attach cups clients to server
-    when: ansible_os_family == "Debian"
     copy:
       src: ../config_files/client.conf
       dest: /etc/cups/
       owner: root
-      
+
   - name: Create Chromium managed policy directory
     ansible.builtin.file:
       path: /etc/chromium/policies/managed
@@ -45,7 +38,7 @@
       owner: root
       group: root
       mode: '0755'
-  
+
   - name: Set Chromium default search engine to Google
     ansible.builtin.copy:
       dest: /etc/chromium/policies/managed/default-search.json

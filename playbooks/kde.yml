@@ -1,3 +1,13 @@
+# KDE Plasma (6, Debian 13) desktop customisations for the lab machines, plus the
+# lab polkit power policy shared with the lasers.
+#
+# Two plays: the Plasma defaults (system-wide files under /etc/xdg and PAM-safe
+# drop-ins) for office/computer-lab/projectors, and the lab power rules for
+# office/computer-lab/projectors/lasers.
+#
+# Obsolete: the commented-out per-user block below (loop over /vsfs01/home/*) is from
+# the XFCE era and was replaced by the /etc/xdg defaults at the end of the first
+# play. Do not re-enable it; see the warning in that block.
 - hosts: office, computer-lab, projectors
   become: yes
   become_method: su

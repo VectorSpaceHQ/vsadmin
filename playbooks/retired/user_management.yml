@@ -1,3 +1,7 @@
+# RETIRED. Targeted the `clients` inventory group, which is empty, so it never ran;
+# and `user: name: all` would have created a local account called "all". Hardware
+# groups (dialout, plugdev, cdrom, lp) now come from LDAP at login via pam_group
+# (system_administration.yml, tag members_pam_group).
 - name: user_management
   hosts: clients
   become: true

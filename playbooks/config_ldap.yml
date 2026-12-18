@@ -1,9 +1,8 @@
-# Configure all clients to use LDAP with sssd
-# install sssd
-# create /etc/sudoers.d/admins file
+# Configure the lab desktops and CNC routers (Debian 13) to log in against LDAP with sssd.
+# Admin sudo/polkit rights from LDAP are set up in system_administration.yml.
 
 - name: config_ldap
-  hosts: all
+  hosts: office, computer-lab, projectors, lasers, cnc-routers
   become: true
   become_method: su
   tasks:
@@ -16,17 +15,22 @@
       - libpam-sss
       - libsss-sudo
       - libnss-ldapd
-      - libpam-ldap
       - accountsservice
       state: latest
 
+  # sssd.service runs as root, so root:root 0600 is fine; hosts carry 0640
+  # (root:sssd, the package default). No group here: keep the file's own.
   - name: Configure sssd.conf
     copy:
       src: ../config_files/sssd.conf
       dest: /etc/sssd/sssd.conf
       owner: root
-      mode: 0600
+      mode: "0600"
 
+  # nscd is still packaged for Debian 13 and the unit is active, but nsswitch.conf
+  # no longer sends any database to nscd (files sss), so this file is inert. Kept
+  # so the file on disk stays identical; the nscd package and these two tasks can
+  # be dropped together.
   - name: Configure nscd.conf
     copy:
       src: ../config_files/nscd.conf
@@ -37,6 +41,8 @@
       src: ../config_files/nsswitch.conf
       dest: /etc/nsswitch.conf
 
+  # /etc/pam.d/system-auth is an Arch/Fedora convention, not a Debian file; on these
+  # hosts only the sudo PAM file below includes it (Debian logins use common-*).
   - name: Configure system-auth
     copy:
       src: ../config_files/system-auth

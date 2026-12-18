@@ -1,3 +1,9 @@
+# Desktop software for the Debian 13 (trixie) + KDE Plasma lab machines.
+# This play only installs; it never removes packages. Not listed on purpose:
+# xfce4, light-locker, gnome-calculator and xfce4-screenshooter (XFCE/GNOME-era;
+# light-locker autostarts inside Plasma and crashes there; kcalc and Spectacle come
+# with kde-standard). The repository package lists no longer carry `force: yes`: it
+# means allow_unauthenticated + allow_downgrade. Only the local Inkstitch .deb keeps it.
 - hosts: computer-lab, office, projectors, lasers
   become: yes
   become_method: su
@@ -5,7 +11,6 @@
   tasks:
 
   - name: "Install Debian 13 packages"
-    when: ansible_os_family == "Debian"
     apt:
       name: [
       'ansible',
@@ -28,7 +33,6 @@
       'ghc',
       'gimp',
       'git',
-      'gnome-calculator',
       'gthumb',
       'inkscape-tutorials',
       'inkscape',
@@ -44,14 +48,13 @@
       'libreoffice',
       'libwx-glcanvas-perl',
       'libwx-perl',
-      'light-locker', 'cmake',
+      'cmake',
       'lightdm-gtk-greeter',
       'lightdm',
       'meshlab',
       'mit-scheme-dbg',
       'mit-scheme',
       'nmap',
-      'octave',
       'octave',
       'okular',
       'openscad',
@@ -80,26 +83,14 @@
       'vlc',
       'webext-ublock-origin-firefox',
       'xfburn',
-      'xfce4-screenshooter',
-      'xfce4',
       'zsh'
       ]
       state: latest
-      force: yes
 
-  - name: "Ubuntu only packages"
-    when: ansible_distribution == "Ubuntu" # find using, ansible -i "joshua," all -m setup
+  - name: "Install more Debian packages (browser, firmware, camera tools, gvfs)"
     apt:
-      name: ['chromium-browser']
+      name: ['chromium', 'firmware-realtek', 'htop', 'gphoto2', 'gphotofs', 'gtkam', 'gvfs', 'gvfs-fuse', 'gvfs-backends']
       state: latest
-      force: yes
-
-  - name: "Debian only packages"
-    when: ansible_os_family == "Debian" and ansible_distribution != 'Ubuntu'
-    apt:
-      name: ['chromium', 'firmware-realtek', 'htop', 'gphoto2', 'gphotofs', 'gtkam', 'arduino-core', 'gvfs', 'gvfs-fuse', 'gvfs-backends']
-      state: latest
-      force: yes
 
   - name: fengrave desktop application file
     copy:
@@ -114,7 +105,6 @@
   - command: xdg-icon-resource install --size 64 --novendor /tmp/scorch_logo.png
 
   - name: OpenRocket desktop file
-    when: ansible_os_family == "Debian"
     copy:
       src: ../config_files/openrocket.desktop
       dest: /usr/share/applications
@@ -129,21 +119,18 @@
       PATH: /usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
   - name: Prusa-slicer profiles for vectorspace user
-    when: ansible_os_family == "Debian"
     ansible.posix.synchronize:
       src: /vsfs01/home/aspontarelli/.config/PrusaSlicer/
       dest: /home/vectorspace/.config/PrusaSlicer
       #owner: vectorspace
 
   - name: Prusa-slicer /vsfs01/opt Desktop file
-    when: ansible_os_family == "Debian"
     copy:
       src: ../config_files/PrusaSlicer.desktop
       dest: /usr/share/applications/
       owner: root
 
   - name: CHITUBOX Desktop file
-    when: ansible_os_family == "Debian"
     copy:
       src: ../config_files/chitubox.desktop
       dest: /usr/share/applications/
@@ -157,7 +144,6 @@
   #     owner: root
 
   - name: LightBurn Desktop file
-    when: ansible_os_family == "Debian"
     copy:
       src: ../config_files/LightBurn.desktop
       dest: /usr/share/applications/
@@ -177,21 +163,18 @@
 
 
   - name: Unlock Chromium desktop shortcut file
-    when: ansible_os_family == "Debian"
     copy:
       src: ../config_files/unlock-chromium.desktop
       dest: /usr/share/applications/
       owner: root
 
   - name: Unlock Firefox desktop shortcut file
-    when: ansible_os_family == "Debian"
     copy:
       src: ../config_files/unlock-firefox.desktop
       dest: /usr/share/applications/
       owner: root
 
   - name: TheiaIDE desktop shortcut install
-    when: ansible_os_family == "Debian"
     copy:
       src: ../config_files/TheiaIDE.desktop
       dest: /usr/share/applications/

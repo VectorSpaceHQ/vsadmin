@@ -1,5 +1,7 @@
-- name: Update package repositories
-  hosts: all
+# Refresh apt metadata and dist-upgrade every lab desktop (Debian 13 / trixie).
+# Upgrades replace running desktop libraries, so run it when the machines are idle.
+- name: Update package repositories and upgrade
+  hosts: office, computer-lab, projectors, lasers, cnc-routers
   become: yes
   become_method: su
   tasks:
@@ -8,35 +10,30 @@
       file:
         path: /etc/apt/sources.list.d/slack.list
         state: absent
-      become: yes
 
-    - name: Remove DVD repos from sources (Debian)
-      when: ansible_os_family == "Debian"
-      replace:
+    # Installs from a Debian DVD ISO keep a "deb cdrom:" line that makes
+    # `apt update` fail. Current installs write /etc/apt/sources.list.d/debian.sources
+    # and have no /etc/apt/sources.list at all, so only edit it if it exists.
+    - name: Check for /etc/apt/sources.list
+      ansible.builtin.stat:
+        path: /etc/apt/sources.list
+      register: apt_sources_list
+
+    - name: Comment out DVD repos in sources.list
+      when: apt_sources_list.stat.exists
+      ansible.builtin.replace:
         path: /etc/apt/sources.list
         regexp: '^deb cdrom'
         replace: '# deb cdrom'
 
-    - name: add non-free sources (Debian)
-      when: ansible_os_family == "Debian"
-      replace:
+    # trixie moved firmware to its own component (non-free-firmware); packages
+    # such as firmware-realtek live there. The old contrib/non-free edits are gone.
+    - name: Enable non-free-firmware on sources.list lines that only list main
+      when: apt_sources_list.stat.exists
+      ansible.builtin.replace:
         path: /etc/apt/sources.list
-        regexp: 'main$'
-        replace: 'main contrib non-free'
-
-    - name: add non-free sources (Debian)
-      when: ansible_os_family == "Debian"
-      replace:
-        path: /etc/apt/sources.list
-        regexp: 'main non-free$'
-        replace: 'main contrib non-free'
-
-    - name: add non-free sources (Debian)
-      when: ansible_os_family == "Debian"
-      replace:
-        path: /etc/apt/sources.list
-        regexp: 'contrib$'
-        replace: 'contrib non-free'
+        regexp: '^(deb(?:-src)? \S+ \S+ main)$'
+        replace: '\1 non-free-firmware'
 
     - name: Update apt cache
       apt:

@@ -1,163 +1,59 @@
+# Mount the TrueNAS NFS shares under /vsfs01 on the lab desktops and CNC routers.
+#
+# The /vsfs01/* directories here are only mountpoints, so they get no owner,
+# group or mode. Once a share is mounted the path IS the share root on the
+# server, and the old tasks tried to chown/chmod it every run (a --check run on
+# dustin showed /vsfs01/share going from 1777 to 0777 and camera, packages and
+# tv_slideshow changing group). Ownership and permissions of the shares are
+# set on TrueNAS.
 - name: mount_vsfs01
-  hosts: all
+  hosts: office, computer-lab, projectors, lasers, cnc-routers
   become: true
   become_method: su
+  vars:
+    vsfs01_server: truenas
+    vsfs01_export_root: /mnt/vsfs01
+    vsfs01_shares:
+      - home
+      - opt
+      - configs
+      - packages
+      - share
+      # NOTE: truenas no longer exports camera or tv_slideshow (showmount -e
+      # truenas lists neither; mount.nfs says "access denied by server"), so
+      # vsfs01-camera.mount and vsfs01-tv_slideshow.mount fail on every host
+      # and leave systemd "degraded". Kept until someone decides to retire them
+      # (retiring = state: absent on these two mount tasks).
+      - camera
+      - tv_slideshow
   tasks:
-    # Needed to mount nfs volumes
-    - name: Install NFS utils Debian
-      when: ansible_os_family == "Debian"
-      apt: name={{item}} state=latest update_cache=yes
-      with_items:
-        - nfs-common
+    - name: Install NFS client
+      ansible.builtin.apt:
+        name: nfs-common
+        state: present
+        update_cache: yes
+        cache_valid_time: 3600
 
-    - name: Create vsfs01 directory
-      file:
+    - name: Create /vsfs01
+      ansible.builtin.file:
         path: /vsfs01
         state: directory
         owner: root
         group: root
-        mode: 0755
+        mode: "0755"
 
-    - name: Create vsfs01 home directory
-      file:
-        path: /vsfs01/home
+    # browser-profiles is created for persistent_logins.yml (not mounted here).
+    - name: Create vsfs01 mountpoints
+      ansible.builtin.file:
+        path: "/vsfs01/{{ item }}"
         state: directory
-        owner: root
-        group: root
-        mode: 0755
+      loop: "{{ vsfs01_shares + ['browser-profiles'] }}"
 
-    - name: Create vsfs01 camera directory
-      file:
-        path: /vsfs01/camera
-        state: directory
-        owner: root
-        group: members
-        mode: 0755
-
-    - name: Create vsfs01 opt directory
-      file:
-        path: /vsfs01/opt
-        state: directory
-        owner: root
-        group: members
-        #mode: 0755
-
-    - name: Create vsfs01 packages directory
-      file:
-        path: /vsfs01/packages
-        state: directory
-        owner: root
-        group: admins
-        mode: 0755
-
-    - name: Create vsfs01 configs directory
-      file:
-        path: /vsfs01/configs
-        state: directory
-        owner: root
-        group: admins
-        mode: 0755
-
-    - name: Create vsfs01 share directory
-      file:
-        path: /vsfs01/share
-        state: directory
-        owner: root
-        group: members
-        mode: 0777
-
-    - name: Create vsfs01 tv_slideshow directory
-      file:
-        path: /vsfs01/tv_slideshow
-        state: directory
-        owner: root
-        group: members
-        mode: 0775
-
-    - name: Create vsfs01 packages directory
-      file:
-        path: /vsfs01/packages
-        state: directory
-        owner: root
-        group: root
-        mode: 0755
-
-    - name: Create vsfs01 browser-profiles directory
-      file:
-        path: /vsfs01/browser-profiles
-        state: directory
-        owner: root
-        group: root
-        mode: 0755
-
-    - name: Mount member home space on Debian
-      when: ansible_os_family == "Debian"
-      mount:
-        path: /vsfs01/home
-        src: truenas:/mnt/vsfs01/home
+    - name: Mount vsfs01 shares
+      ansible.posix.mount:
+        path: "/vsfs01/{{ item }}"
+        src: "{{ vsfs01_server }}:{{ vsfs01_export_root }}/{{ item }}"
         fstype: nfs
         opts: rw,async,_netdev,x-systemd.automount
         state: present
-
-    - name: Mount shared opt
-      when: ansible_os_family == "Debian"
-      mount:
-        path: /vsfs01/opt
-        src: truenas:/mnt/vsfs01/opt
-        fstype: nfs
-        opts: rw,async,_netdev,x-systemd.automount
-        state: present
-
-    - name: Mount shared configs
-      when: ansible_os_family == "Debian"
-      mount:
-        path: /vsfs01/configs
-        src: truenas:/mnt/vsfs01/configs
-        fstype: nfs
-        opts: rw,async,_netdev,x-systemd.automount
-        state: present
-
-    - name: Mount shared packages
-      when: ansible_os_family == "Debian"
-      mount:
-        path: /vsfs01/packages
-        src: truenas:/mnt/vsfs01/packages
-        fstype: nfs
-        opts: rw,async,_netdev,x-systemd.automount
-        state: present
-
-    - name: Mount shared camera space
-      when: ansible_os_family == "Debian"
-      mount:
-        path: /vsfs01/camera
-        src: truenas:/mnt/vsfs01/camera
-        fstype: nfs
-        opts: rw,async,_netdev,x-systemd.automount
-        state: present
-
-    - name: Mount share space
-      when: ansible_os_family == "Debian"
-      mount:
-        path: /vsfs01/share
-        src: truenas:/mnt/vsfs01/share
-        fstype: nfs
-        opts: rw,async,_netdev,x-systemd.automount
-        state: present
-
-    - name: Mount tv_slideshow space
-      when: ansible_os_family == "Debian"
-      mount:
-        path: /vsfs01/tv_slideshow
-        src: truenas:/mnt/vsfs01/tv_slideshow
-        fstype: nfs
-        opts: rw,async,_netdev,x-systemd.automount
-        state: present
-
-    - name: Mount vsfs01 packages
-      when: ansible_os_family == "Debian"
-      mount:
-        path: /vsfs01/packages
-        src: truenas:/mnt/vsfs01/packages
-        fstype: nfs
-        opts: rw,async,_netdev,x-systemd.automount
-        state: present
+      loop: "{{ vsfs01_shares }}"

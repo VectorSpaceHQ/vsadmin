@@ -5,9 +5,6 @@
   ignore_errors: yes
   tasks:
 
-  - name: enable NTP
-    command: timedatectl set-ntp true
-
   - name: add truenas to hosts
     lineinfile:
       path: /etc/hosts
@@ -38,16 +35,9 @@
       group: root
       mode: 0755
 
-  - name: Remove existing passwd change script
-    ansible.builtin.file:
-      path: "/vsfs01/home/mball/Desktop/passwd.desktop"
-      state: absent
-      
-  - name: Create symlink for password change script
-    ansible.builtin.file:
-      src: "/usr/share/applications/passwd.desktop"
-      dest: "/vsfs01/home/mball/Desktop/passwd.desktop"
-      state: link
+  # The old per-user copy of passwd.desktop in /vsfs01/home/mball/Desktop was
+  # removed from this play: provisioning a personal Desktop shortcut is not a
+  # system task (the menu entry is installed above).
 
   # The %admins sudo rule now lives in /etc/sudoers.d/90-admins, installed (and the
   # old /etc/sudoers line removed) by the "LDAP admins: sudo, polkit and login groups"
@@ -55,13 +45,11 @@
 
     # sometimes missing on new debian installs. Needed by a few programs
   - name: Create Debian-exim group
-    when: ansible_os_family == "Debian"
     group:
       name: Debian-exim
       state: present
 
   - name: Create colord group
-    when: ansible_os_family == "Debian"
     group:
       name: colord
       state: present
@@ -139,11 +127,26 @@
 
 
 
-  - name: Set XDG default web browser via xdg-settings
-    ansible.builtin.command:
-      cmd: xdg-settings set default-web-browser firefox-esr.desktop
-    register: xdg_result
-    changed_when: xdg_result.rc == 0
+  # A system-wide default browser. The old xdg-settings task ran as root and only
+  # wrote /root/.config/mimeapps.list (found there: 5 firefox-esr lines). A user
+  # with no config of their own got chromium.desktop under KDE Plasma (verified on
+  # dustin: the KDE session asks Gio, whose KDE defaults name Falkon/chromium).
+  # /etc/xdg/mimeapps.list is read before the KDE defaults; accounts whose
+  # ~/.config/mimeapps.list exists keep their own choice. A file of this name is
+  # replaced as a whole, hence the full contents.
+  - name: Set system default web browser to Firefox
+    ansible.builtin.copy:
+      dest: /etc/xdg/mimeapps.list
+      owner: root
+      group: root
+      mode: "0644"
+      content: |
+        [Default Applications]
+        text/html=firefox-esr.desktop
+        x-scheme-handler/http=firefox-esr.desktop
+        x-scheme-handler/https=firefox-esr.desktop
+        x-scheme-handler/about=firefox-esr.desktop
+        x-scheme-handler/unknown=firefox-esr.desktop
 
 
 
@@ -151,14 +154,12 @@
   # adapter and USB serial devices). pam_group only covers LDAP users, and the
   # local vectorspace user is not one of them. append: true keeps its other groups.
   - name: Ensure dialout group exists
-    when: ansible_os_family == "Debian"
     group:
       name: dialout
       state: present
       system: true
 
   - name: Add vectorspace to dialout (keeps existing groups)
-    when: ansible_os_family == "Debian"
     user:
       name: vectorspace
       groups: dialout
@@ -194,7 +195,6 @@
     tags: [retire_groups_sh]
 
   - name: Install %admins sudo rule (validated)
-    when: ansible_os_family == "Debian"
     ansible.builtin.copy:
       dest: /etc/sudoers.d/90-admins
       content: |
@@ -209,7 +209,6 @@
 
   # Only drop the old line if sudo reads /etc/sudoers.d, or the admins would lose sudo.
   - name: Check /etc/sudoers includes /etc/sudoers.d
-    when: ansible_os_family == "Debian"
     ansible.builtin.command: grep -qE '^[#@]includedir[[:space:]]+/etc/sudoers.d' /etc/sudoers
     register: sudoers_includedir
     changed_when: false
@@ -219,7 +218,6 @@
 
   - name: Remove the old %admins line from /etc/sudoers
     when:
-      - ansible_os_family == "Debian"
       - admins_sudoers is succeeded
       - sudoers_includedir.rc == 0
     ansible.builtin.lineinfile:
@@ -232,7 +230,6 @@
   # No owner/group/mode here on purpose: the polkitd package owns this directory
   # (root:polkitd 0750) and a wider mode would be a needless change.
   - name: Ensure polkit rules directory exists
-    when: ansible_os_family == "Debian"
     ansible.builtin.file:
       path: /etc/polkit-1/rules.d
       state: directory
@@ -241,7 +238,6 @@
   # Default polkit rule 50-default.rules makes the local "sudo" group the admin
   # identity. With the sudo group empty, prompts fall back to root. 48 sorts first.
   - name: polkit - administrators are the LDAP admins group
-    when: ansible_os_family == "Debian"
     ansible.builtin.copy:
       dest: /etc/polkit-1/rules.d/48-vs-admins.rules
       content: |

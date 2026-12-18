@@ -1,3 +1,7 @@
+# Full build for the lab desktops: Debian 13 (trixie) + KDE Plasma, LightDM
+# greeter, LDAP logins via sssd, homes and shares on TrueNAS NFS (/vsfs01).
+# Every import is its own play with its own host list; most also run alone
+# (see the header of each file for --limit / --tags / the root-key form).
 - name: Initialize client
   ansible.builtin.import_playbook: initialize_client.yml
 
@@ -9,9 +13,6 @@
 
 - name: mount vsfs01 directory
   ansible.builtin.import_playbook: mount_vsfs01.yml
-
-- name: Setup user accnts
-  ansible.builtin.import_playbook: user_management.yml
 
 - name: system admin
   ansible.builtin.import_playbook: system_administration.yml
@@ -31,6 +32,8 @@
 - name: Auto logout idle users
   ansible.builtin.import_playbook: idle-logout.yml
 
+# FreeCAD (AppImage/pixi builds, several GB per host) is run on its own:
+#   ansible-playbook -i hosts playbooks/freecad_install.yml -u root -e ansible_become=false
 # - name: FreeCAD install
 #   ansible.builtin.import_playbook: freecad_install.yml
 

@@ -13,37 +13,31 @@
     # https://askubuntu.com/questions/1391256/systemd-networking-basics-cannot-switch-from-dhcp-to-static-ip-address
     #
   - name: "Install DHCP Server"
-    when: ansible_os_family == "Debian"
     apt:
       name: ['isc-dhcp-server']
 
   - name: "create static ip for usb0. NetworkManager method"
-    when: ansible_os_family == "Debian"
     copy:
       src: ../config_files/roborio.nmconnection
       dest: /etc/NetworkManager/system-connections/
       owner: root
 
   - name: "Reload NM connection files"
-    when: ansible_os_family == "Debian"
     ansible.builtin.command: nmcli connection reload
 
   - name: "configure /etc/default/isc-dhcp-server"
-    when: ansible_os_family == "Debian"
     copy:
       src: ../config_files/isc-dhcp-server
       dest: /etc/default/
       owner: root
 
   - name: "configure /etc/dhcp/dhcpd.conf"
-    when: ansible_os_family == "Debian"
     copy:
       src: ../config_files/dhcp-dhcpd.conf
       dest: /etc/dhcp/dhcpd.conf
       owner: root
 
   - name: "configure udev rules"
-    when: ansible_os_family == "Debian"
     copy:
       src: ../config_files/98-rio.rules
       dest: /etc/udev/rules.d/
@@ -56,7 +50,6 @@
       owner: root
 
   - name: "Create PathPlanner Shortcut"
-    when: ansible_os_family == "Debian"
     copy:
       src: ../config_files/pathplanner.desktop
       dest: /usr/share/applications/
@@ -67,7 +60,6 @@
       deb: '/vsfs01/packages/AdvantageScope/advantagescope-linux-x64-v4.1.2.deb'
 
   - name: "Create Fritzing Shortcut"
-    when: ansible_os_family == "Debian"
     copy:
       src: ../config_files/fritzing.desktop
       dest: /usr/share/applications/
@@ -81,9 +73,12 @@
   #     state: present
   #     backup: yes
 
-  - name: "Install thunar-vcs-plugin for SVN tools"
+  # The two Dolphin service-menu files below run the `rabbitvcs` command, which comes
+  # from rabbitvcs-cli. thunar-vcs-plugin and rabbitvcs-nautilus were for the old
+  # XFCE/GNOME file managers; rabbitvcs-nautilus alone pulls in the GNOME Files stack.
+  - name: "Install RabbitVCS command line for the Dolphin SVN menu"
     apt:
-      name: ['thunar-vcs-plugin', 'rabbitvcs-core', 'rabbitvcs-cli', 'rabbitvcs-nautilus']
+      name: ['rabbitvcs-core', 'rabbitvcs-cli']
 
   - name: "Copy SVN Dolphin integration file 1"
     copy:
