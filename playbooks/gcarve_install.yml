@@ -1,0 +1,238 @@
+---
+# Install the LATEST GCarve (2D CAM for CNC routers,
+# https://github.com/gworkshopapps/gcarve) on office, computer-lab and
+# cnc-router hosts. Every run asks GitHub which release is newest, so no
+# version or hash is kept in this file: just rerun the play to upgrade.
+#
+# How "latest" is found: github.com/<repo>/releases/latest/download/SHA256SUMS.txt
+# redirects to the newest non-draft, non-prerelease release and lists
+# "<sha256>  GCarve-<version>-Linux-x86_64.tar.gz". The version and the tarball
+# hash are read from that file once per run on the controller (so every host
+# gets the same version, and the 60/hour API rate limit is not involved).
+# get_url then enforces the hash. If the lookup fails or has no x86_64 line,
+# the play stops before touching any host. If a release is published before its
+# tarball is uploaded, the download fails on that host and the installed
+# version is left as it was.
+#
+# Upstream ships a prebuilt Linux x86_64 tarball (one binary plus icon and
+# samples; every GUI/GL library is dlopen'd and the lab hosts already have
+# libegl1, libgl1, libxkbcommon-x11-0, libwayland-client0, xdg-desktop-portal).
+# Upstream's install.sh is per-user (~/.local/bin), so it is not used; this
+# installs system-wide:
+#   /opt/gcarve-<version>/     extracted release
+#   /opt/gcarve                symlink to the current version dir
+#   /usr/local/bin/gcarve      symlink to /opt/gcarve/gcarve
+#   /usr/share/applications/gcarve.desktop
+# An upgrade does not disturb running GCarve windows: the new version is
+# extracted beside the old one and the symlink then moves (atomically); a
+# running process keeps its old binary open. The current version plus the
+# newest gcarve_keep_other others are kept for rollback; older version
+# directories are removed.
+#
+# GCarve's in-app updater cannot replace a root-owned install, so upgrades
+# happen through this play.
+#
+#   ansible-playbook -i hosts playbooks/gcarve_install.yml -u root -e ansible_become=false
+#   ... --limit 10.0.0.88                       one host first
+#   ... -e gcarve_version_pin=0.1.72            install / roll back to a specific release
+- name: Install GCarve (latest release)
+  hosts: office, computer-lab, cnc-routers
+  # Connect as root via SSH key auth instead of su, so no become password is needed.
+  remote_user: root
+  become: false
+  vars:
+    gcarve_repo: gworkshopapps/gcarve
+    # Empty means "latest". Set (e.g. -e gcarve_version_pin=0.1.72) to pin.
+    gcarve_version_pin: ""
+    gcarve_sums_url: >-
+      {{ 'https://github.com/' ~ gcarve_repo ~ '/releases/' ~
+         ('download/v' ~ gcarve_version_pin if gcarve_version_pin | length > 0 else 'latest/download') ~
+         '/SHA256SUMS.txt' }}
+    gcarve_sums_re: '(?m)^([0-9a-f]{64})[ \t]+GCarve-([0-9]+(?:\.[0-9]+)+)-Linux-x86_64\.tar\.gz[ \t\r]*$'
+    gcarve_keep_other: 2
+    # gcarve_version / gcarve_sha256 are set by the lookup tasks below.
+    gcarve_asset: "GCarve-{{ gcarve_version }}-Linux-x86_64"
+    gcarve_url: "https://github.com/{{ gcarve_repo }}/releases/download/v{{ gcarve_version }}/{{ gcarve_asset }}.tar.gz"
+    gcarve_dir: "/opt/gcarve-{{ gcarve_version }}"
+    gcarve_link: /opt/gcarve
+    gcarve_bin_link: /usr/local/bin/gcarve
+    gcarve_tarball: "/tmp/{{ gcarve_asset }}.tar.gz"
+
+  tasks:
+  - name: GCarve only publishes x86_64 and aarch64 builds; this play handles x86_64
+    ansible.builtin.assert:
+      that: ansible_facts.architecture == "x86_64"
+      fail_msg: "{{ inventory_hostname }} is {{ ansible_facts.architecture }}, not x86_64"
+    tags: [gcarve]
+
+  # Read-only, so it also runs under --check.
+  - name: Look up the latest GCarve release (version and tarball SHA-256)
+    ansible.builtin.uri:
+      url: "{{ gcarve_sums_url }}"
+      return_content: true
+      follow_redirects: all
+      status_code: 200
+      timeout: 30
+    delegate_to: localhost
+    run_once: true
+    check_mode: false
+    register: gcarve_lookup
+    retries: 3
+    delay: 5
+    until: gcarve_lookup is succeeded
+    tags: [gcarve]
+
+  - name: The lookup result has exactly one x86_64 tarball line
+    ansible.builtin.assert:
+      that: gcarve_lookup.content | regex_findall(gcarve_sums_re) | length == 1
+      fail_msg: >-
+        Could not find exactly one GCarve-<version>-Linux-x86_64.tar.gz line in
+        {{ gcarve_sums_url }}; nothing was changed.
+      quiet: true
+    tags: [gcarve]
+
+  - name: Work out the version and hash to install
+    ansible.builtin.set_fact:
+      gcarve_version: "{{ (gcarve_lookup.content | regex_findall(gcarve_sums_re) | first)[1] }}"
+      gcarve_sha256: "{{ (gcarve_lookup.content | regex_findall(gcarve_sums_re) | first)[0] }}"
+    tags: [gcarve]
+
+  - name: The version and hash are well formed
+    ansible.builtin.assert:
+      that:
+        - gcarve_sha256 is match('^[0-9a-f]{64}$')
+        - gcarve_version is match('^[0-9]+(\.[0-9]+)+$')
+        - gcarve_version_pin | length == 0 or gcarve_version == gcarve_version_pin
+      quiet: true
+    tags: [gcarve]
+
+  - name: Note the version being installed
+    ansible.builtin.debug:
+      msg: "GCarve {{ gcarve_version }} (sha256 {{ gcarve_sha256 }}){{ ' [pinned]' if gcarve_version_pin | length > 0 else ' [latest]' }}"
+    run_once: true
+    tags: [gcarve]
+
+  - name: Check if this GCarve version is already installed
+    ansible.builtin.stat:
+      path: "{{ gcarve_dir }}/gcarve"
+    register: gcarve_installed
+    tags: [gcarve]
+
+  # get_url verifies the SHA-256 and refuses a mismatching download.
+  - name: Download GCarve release tarball
+    ansible.builtin.get_url:
+      url: "{{ gcarve_url }}"
+      dest: "{{ gcarve_tarball }}"
+      checksum: "sha256:{{ gcarve_sha256 }}"
+      mode: "0644"
+      timeout: 120
+    when: not gcarve_installed.stat.exists
+    tags: [gcarve]
+
+  # Extract into <dir>.partial and rename, so an interrupted run can never
+  # leave a half-extracted <dir> that the "already installed" check would
+  # accept. The command/shell modules are skipped in --check runs.
+  - name: Remove any half-extracted GCarve directory from an earlier failed run
+    ansible.builtin.file:
+      path: "{{ gcarve_dir }}.partial"
+      state: absent
+    when: not gcarve_installed.stat.exists
+    tags: [gcarve]
+
+  - name: Extract GCarve to /opt
+    ansible.builtin.shell:
+      cmd: >-
+        set -e;
+        mkdir -p {{ gcarve_dir }}.partial;
+        tar -xzf {{ gcarve_tarball }} -C {{ gcarve_dir }}.partial --strip-components=1 --no-same-owner;
+        test -x {{ gcarve_dir }}.partial/gcarve;
+        chown -R root:root {{ gcarve_dir }}.partial;
+        chmod 0755 {{ gcarve_dir }}.partial {{ gcarve_dir }}.partial/gcarve;
+        mv {{ gcarve_dir }}.partial {{ gcarve_dir }}
+      creates: "{{ gcarve_dir }}/gcarve"
+    when: not gcarve_installed.stat.exists
+    tags: [gcarve]
+
+  - name: Remove GCarve tarball
+    ansible.builtin.file:
+      path: "{{ gcarve_tarball }}"
+      state: absent
+    tags: [gcarve]
+
+  - name: Point the stable symlink at this GCarve version
+    ansible.builtin.file:
+      src: "{{ gcarve_dir }}"
+      dest: "{{ gcarve_link }}"
+      state: link
+    when: gcarve_installed.stat.exists or not ansible_check_mode
+    tags: [gcarve]
+
+  - name: Make sure /usr/local/bin exists
+    ansible.builtin.file:
+      path: /usr/local/bin
+      state: directory
+      owner: root
+      group: root
+      mode: "0755"
+    tags: [gcarve]
+
+  - name: Put gcarve on the PATH
+    ansible.builtin.file:
+      src: "{{ gcarve_link }}/gcarve"
+      dest: "{{ gcarve_bin_link }}"
+      state: link
+    when: gcarve_installed.stat.exists or not ansible_check_mode
+    tags: [gcarve]
+
+  # Same entry as upstream's gcarve.desktop, with the absolute Exec/Icon paths
+  # that upstream's install.sh would have filled in.
+  - name: Install GCarve desktop entry
+    ansible.builtin.copy:
+      dest: /usr/share/applications/gcarve.desktop
+      owner: root
+      group: root
+      mode: "0644"
+      content: |
+        [Desktop Entry]
+        Type=Application
+        Name=GCarve
+        Comment=2D CAM for CNC routers: vectors, toolpaths, G-code
+        Exec={{ gcarve_bin_link }} %f
+        Icon={{ gcarve_link }}/gcarve.png
+        Terminal=false
+        Categories=Graphics;Engineering;
+        MimeType=application/x-gcarve-project;image/svg+xml;image/vnd.dxf;
+    notify: Update desktop database
+    tags: [gcarve]
+
+  # Upstream releases several times a week and each tree is ~70 MB. Keep the
+  # current version and the newest gcarve_keep_other others (by version number,
+  # not text: 0.1.9 is older than 0.1.10); remove the rest.
+  - name: Find installed GCarve version directories
+    ansible.builtin.find:
+      paths: /opt
+      patterns: '^gcarve-[0-9][0-9.]*$'
+      use_regex: true
+      file_type: directory
+      recurse: false
+    register: gcarve_dirs
+    tags: [gcarve, gcarve_prune]
+
+  - name: List the other version directories, oldest first
+    ansible.builtin.set_fact:
+      gcarve_other_dirs: >-
+        {{ gcarve_dirs.files | map(attribute='path') | list
+           | difference([gcarve_dir]) | community.general.version_sort }}
+    tags: [gcarve, gcarve_prune]
+
+  - name: Remove old GCarve version directories
+    ansible.builtin.file:
+      path: "{{ item }}"
+      state: absent
+    loop: "{{ gcarve_other_dirs[:([gcarve_other_dirs | length - gcarve_keep_other, 0] | max)] }}"
+    tags: [gcarve, gcarve_prune]
+
+  handlers:
+  - name: Update desktop database
+    ansible.builtin.command: update-desktop-database /usr/share/applications
+    changed_when: false

@@ -34,6 +34,5 @@
 # - name: FreeCAD install
 #   ansible.builtin.import_playbook: freecad_install.yml
 
-# - name: Reboot
-#   ansible.builtin.import_playbook: reboot.yml
-
+- name: GCarve install
+  ansible.builtin.import_playbook: gcarve_install.yml
