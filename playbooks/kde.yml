@@ -7,7 +7,9 @@
 #
 # Obsolete: the commented-out per-user block below (loop over /vsfs01/home/*) is from
 # the XFCE era and was replaced by the /etc/xdg defaults at the end of the first
-# play. Do not re-enable it; see the warning in that block.
+# play. Do not re-enable it except for the tray applet-removal tasks, which are
+# live again and loop over the applet configs found under /vsfs01/home and /home;
+# see the warning in that block.
 - hosts: office, computer-lab, projectors
   become: yes
   become_method: su
@@ -38,16 +40,7 @@
   #   ansible.builtin.getent:
   #     database: passwd
 
-  # - name: Remove Discover from Plasma taskbar configs
-  #   ansible.builtin.replace:
-  #     path: "{{ item.value[4] }}/.config/plasma-org.kde.plasma.desktop-appletsrc"
-  #     regexp: ',?(applications:org\.kde\.discover\.desktop|preferred://discover)'
-  #     replace: ''
-  #   loop: "{{ ansible_facts.getent_passwd | dict2items }}"
-  #   when:
-  #     - item.value[4] is defined
-  #     - item.value[4].startswith('/vsfs01/home/')
-  #   failed_when: false
+  # (Removed Discover compatibility tasks are handled by the live block below)
   
   # - name: Disable KDE logout confirmation countdown
   #   community.general.ini_file:
@@ -76,49 +69,81 @@
   #   failed_when: false
     
   # - name: Remove Plasma brightness applet
-  #   ansible.builtin.replace:
-  #     path: "{{ item.value[4] }}/.config/plasma-org.kde.plasma.desktop-appletsrc"
-  #     regexp: '\n?\[Containments\]\[\d+\]\[Applets\]\[\d+\]\nimmutability=1\nplugin=org\.kde\.plasma\.brightness\n'
-  #     replace: ''
-  #   loop: "{{ ansible_facts.getent_passwd | dict2items }}"
-  #   when:
-  #     - item.value[4] is defined
-  #     - item.value[4].startswith('/vsfs01/home/')
-  #   failed_when: false
-  
-  # - name: Remove brightness from system tray configuration
-  #   ansible.builtin.replace:
-  #     path: "{{ item.value[4] }}/.config/plasma-org.kde.plasma.desktop-appletsrc"
-  #     regexp: ',?org\.kde\.plasma\.brightness'
-  #     replace: ''
-  #   loop: "{{ ansible_facts.getent_passwd | dict2items }}"
-  #   when:
-  #     - item.value[4] is defined
-  #     - item.value[4].startswith('/vsfs01/home/')
-  #   failed_when: false
+  #   ... (superseded: handled by the live system-tray applet removal block below)
 
 
-  # - name: Remove Bluetooth applet from Plasma system tray
-  #   ansible.builtin.replace:
-  #     path: "{{ item.value[4] }}/.config/plasma-org.kde.plasma.desktop-appletsrc"
-  #     regexp: '\n?\[Containments\]\[\d+\]\[Applets\]\[\d+\]\nimmutability=1\nplugin=org\.kde\.plasma\.bluetooth\n'
-  #     replace: ''
-  #   loop: "{{ ansible_facts.getent_passwd | dict2items }}"
-  #   when:
-  #     - item.value[4] is defined
-  #     - item.value[4].startswith('/vsfs01/home/')
-  #   failed_when: false
-  
-  # - name: Remove Bluetooth from system tray lists
-  #   ansible.builtin.replace:
-  #     path: "{{ item.value[4] }}/.config/plasma-org.kde.plasma.desktop-appletsrc"
-  #     regexp: ',?org\.kde\.plasma\.bluetooth'
-  #     replace: ''
-  #   loop: "{{ ansible_facts.getent_passwd | dict2items }}"
-  #   when:
-  #     - item.value[4] is defined
-  #     - item.value[4].startswith('/vsfs01/home/')
-  #   failed_when: false
+  # Per-user system-tray applet removal. Loops over the Plasma applet configs
+  # that actually exist under /vsfs01/home (shared NFS home; one host touches
+  # every user's file) and under /home for local desktop accounts such as the
+  # auto-login "vectorspace" account on lab PCs, whose home is NOT on NFS.
+  # `getent passwd` cannot enumerate the LDAP/SSSD accounts (same issue
+  # documented in tmpdir_fix.yml), so list the files on the target as root.
+  - name: List per-user Plasma applet configs
+    ansible.builtin.shell:
+      cmd: "ls -1 /vsfs01/home/*/.config/plasma-org.kde.plasma.desktop-appletsrc /home/*/.config/plasma-org.kde.plasma.desktop-appletsrc 2>/dev/null || true"
+    register: plasma_applet_configs
+    changed_when: false
+
+  - name: Remove system-tray applets from Plasma configs
+    vars:
+      plasma_remove_applets:
+        - org.kde.plasma.bluetooth
+        - org.kde.plasma.brightness
+    block:
+      - name: Remove applet definitions from Plasma configs
+        ansible.builtin.replace:
+          path: "{{ item[0] }}"
+          regexp: '\n?\[Containments\]\[\d+\]\[Applets\]\[\d+\]\nimmutability=1\nplugin={{ item[1] | regex_escape }}\n'
+          replace: ''
+        loop: "{{ plasma_applet_configs.stdout_lines | product(plasma_remove_applets) | list }}"
+        loop_control:
+          label: "{{ item[1] }} in {{ item[0] }}"
+        failed_when: false
+
+      - name: Remove applets from system tray lists
+        ansible.builtin.replace:
+          path: "{{ item[0] }}"
+          # Strip from extraItems/shownItems/hiddenItems only, NEVER from
+          # knownItems: Plasma re-adds enabled-by-default plasmoids that are
+          # missing from knownItems on every shell start, which is what kept
+          # bringing the Bluetooth icon back. Leaving it in knownItems while
+          # dropping it from extraItems is the same state as setting it
+          # "Disabled" in Configure System Tray.
+          regexp: '(?m)^((?!knownItems=).*?)(?:,{{ item[1] | regex_escape }}|{{ item[1] | regex_escape }},|{{ item[1] | regex_escape }}$)'
+          replace: '\1'
+        loop: "{{ plasma_applet_configs.stdout_lines | product(plasma_remove_applets) | list }}"
+        loop_control:
+          label: "{{ item[1] }} in {{ item[0] }}"
+        failed_when: false
+
+  - name: Remove Discover launcher from Plasma taskbars
+    ansible.builtin.replace:
+      path: "{{ item }}"
+      # Discover is pinned in the taskbar `launchers=` list (icontasks) or in
+      # kickoff `favorites=`. Strip it without leaving a dangling comma.
+      regexp: '(?m)^((?:launchers|favorites)=.*?)(?:,(?:applications:org\.kde\.discover\.desktop|preferred://discover)|(?:applications:org\.kde\.discover\.desktop|preferred://discover),|(?:applications:org\.kde\.discover\.desktop|preferred://discover)$)'
+      replace: '\1'
+    loop: "{{ plasma_applet_configs.stdout_lines }}"
+    failed_when: false
+
+  # Normalize per-user NumLock overrides to 0 ("Turn on" in KDE's kcminputrc;
+  # 1 = turn off, 2 = leave unchanged). Accounts without a NumLock key, and
+  # new accounts, get the system-wide default in /etc/xdg/kcminputrc below.
+  - name: List per-user kcminputrc files that disable NumLock
+    ansible.builtin.shell:
+      cmd: "grep -lE '^NumLock=(1|2)$' /vsfs01/home/*/.config/kcminputrc /home/*/.config/kcminputrc 2>/dev/null || true"
+    register: user_kcminputrc_overrides
+    changed_when: false
+    tags: [numlock]
+
+  - name: Enable NumLock at Plasma login for users with a kcminputrc override
+    ansible.builtin.replace:
+      path: "{{ item }}"
+      regexp: '(?m)^NumLock=.*$'
+      replace: 'NumLock=0'
+    loop: "{{ user_kcminputrc_overrides.stdout_lines }}"
+    failed_when: false
+    tags: [numlock]
 
   # - name: Remove shutdown suspend and hibernate from Plasma application launcher
   #   ansible.builtin.replace:
@@ -147,19 +172,8 @@
   # #       action/switch_user=false
 
   # - name: Enable NumLock at Plasma login
-  #   ansible.builtin.ini_file:
-  #     path: "{{ item.value[4] }}/.config/kcminputrc"
-  #     owner: "{{ item.key }}"
-  #     group: "{{ item.value[2] }}"
-  #     section: Keyboard
-  #     option: NumLock
-  #     value: "0"
-  #     no_extra_spaces: true
-  #   loop: "{{ ansible_facts.getent_passwd | dict2items }}"
-  #   when:
-  #     - item.value[4] is defined
-  #     - item.value[4].startswith('/vsfs01/home/')
-  #   failed_when: false
+  #   (superseded: handled system-wide via /etc/xdg/kcminputrc plus the live
+  #    per-user kcminputrc normalisation task below)
 
 
   # - name: Enable Plasma Do Not Disturb mode
@@ -301,6 +315,49 @@
       group: root
       mode: "0644"
     tags: [kde_lock_timeout]
+
+  # NumLock at login. KDE reads [Keyboard] NumLock from /etc/xdg/kcminputrc as
+  # the system-wide default (0 = turn on, 1 = turn off, 2 = leave unchanged);
+  # per-user overrides are normalized above. The LightDM greeter is not a KDE
+  # session and ignores that setting, so turn NumLock on for the seat's X
+  # server (greeter and user session) with numlockx via display-setup-script.
+  - name: KDE default - NumLock on at Plasma login
+    community.general.ini_file:
+      path: /etc/xdg/kcminputrc
+      section: Keyboard
+      option: NumLock
+      value: "0"
+      no_extra_spaces: true
+      owner: root
+      group: root
+      mode: "0644"
+    tags: [numlock]
+
+  - name: Ensure numlockx is installed for the LightDM greeter
+    ansible.builtin.apt:
+      name: numlockx
+      state: present
+    tags: [numlock]
+
+  - name: Ensure LightDM config drop-in directory exists
+    ansible.builtin.file:
+      path: /etc/lightdm/lightdm.conf.d
+      state: directory
+      owner: root
+      group: root
+      mode: "0755"
+    tags: [numlock]
+
+  - name: Turn NumLock on for the LightDM greeter and new X sessions
+    ansible.builtin.copy:
+      dest: /etc/lightdm/lightdm.conf.d/50-numlock.conf
+      content: |
+        [Seat:*]
+        display-setup-script=/usr/bin/numlockx on
+      owner: root
+      group: root
+      mode: "0644"
+    tags: [numlock]
 
 
 # ---------------------------------------------------------------------------
