@@ -145,6 +145,27 @@
     failed_when: false
     tags: [numlock]
 
+  # Session restore: KDE's default On login is "Restore previous session"
+  # (loginMode=restorePreviousLogout in ksmserverrc [General]), which relaunches
+  # the apps that were open at logout. Normalize per-user overrides to
+  # emptySession ("Start with an empty session"); accounts without a loginMode
+  # key get the system-wide default in /etc/xdg/ksmserverrc below.
+  - name: List per-user ksmserverrc files that restore previous sessions
+    ansible.builtin.shell:
+      cmd: "grep -lE '^loginMode=(restorePreviousLogout|restoreSavedSession)$' /vsfs01/home/*/.config/ksmserverrc /home/*/.config/ksmserverrc 2>/dev/null || true"
+    register: user_ksmserverrc_restore
+    changed_when: false
+    tags: [kde_empty_session]
+
+  - name: Start with an empty session for users with a restore override
+    ansible.builtin.replace:
+      path: "{{ item }}"
+      regexp: '(?m)^loginMode=.*$'
+      replace: 'loginMode=emptySession'
+    loop: "{{ user_ksmserverrc_restore.stdout_lines }}"
+    failed_when: false
+    tags: [kde_empty_session]
+
   # - name: Remove shutdown suspend and hibernate from Plasma application launcher
   #   ansible.builtin.replace:
   #     path: "{{ item.value[4] }}/.config/plasma-org.kde.plasma.desktop-appletsrc"
@@ -264,6 +285,23 @@
       group: root
       mode: "0644"
     tags: [kde_no_logout_confirm]
+
+  # Desktop Session "On login": KDE's default is restorePreviousLogout
+  # ("Restore previous session"), which re-launches whatever apps were open
+  # when the user logged out. Set the system-wide default to emptySession
+  # ("Start with an empty session"). Per-user loginMode overrides are
+  # normalized above; a user's own ksmserverrc still takes precedence.
+  - name: KDE default - start with an empty session on login
+    community.general.ini_file:
+      path: /etc/xdg/ksmserverrc
+      section: General
+      option: loginMode
+      value: emptySession
+      no_extra_spaces: true
+      owner: root
+      group: root
+      mode: "0644"
+    tags: [kde_empty_session]
 
   # Dolphin shows no previews for remote files (NFS/SMB/sftp) by default:
   # kdeglobals [PreviewSettings] MaximumRemoteSize defaults to 0. Set the
