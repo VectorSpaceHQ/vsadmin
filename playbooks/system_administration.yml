@@ -133,20 +133,25 @@
   # dustin: the KDE session asks Gio, whose KDE defaults name Falkon/chromium).
   # /etc/xdg/mimeapps.list is read before the KDE defaults; accounts whose
   # ~/.config/mimeapps.list exists keep their own choice. A file of this name is
-  # replaced as a whole, hence the full contents.
+  # The keys are merged (ini_file), not the file replaced: freecad_install.yml
+  # adds its own FCStd/STEP associations to the same file.
   - name: Set system default web browser to Firefox
-    ansible.builtin.copy:
-      dest: /etc/xdg/mimeapps.list
+    community.general.ini_file:
+      path: /etc/xdg/mimeapps.list
+      section: Default Applications
+      option: "{{ item }}"
+      value: firefox-esr.desktop
+      no_extra_spaces: true
       owner: root
       group: root
       mode: "0644"
-      content: |
-        [Default Applications]
-        text/html=firefox-esr.desktop
-        x-scheme-handler/http=firefox-esr.desktop
-        x-scheme-handler/https=firefox-esr.desktop
-        x-scheme-handler/about=firefox-esr.desktop
-        x-scheme-handler/unknown=firefox-esr.desktop
+    loop:
+      - text/html
+      - x-scheme-handler/http
+      - x-scheme-handler/https
+      - x-scheme-handler/about
+      - x-scheme-handler/unknown
+    tags: [default-browser]
 
 
 

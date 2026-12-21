@@ -19,11 +19,10 @@
       - configs
       - packages
       - share
-      # NOTE: truenas no longer exports camera or tv_slideshow (showmount -e
-      # truenas lists neither; mount.nfs says "access denied by server"), so
-      # vsfs01-camera.mount and vsfs01-tv_slideshow.mount fail on every host
-      # and leave systemd "degraded". Kept until someone decides to retire them
-      # (retiring = state: absent on these two mount tasks).
+    # truenas no longer exports these (showmount -e lists neither; mount.nfs
+    # says "access denied by server"). Retired 2026-12-21: removed from fstab
+    # on every host by the task below.
+    vsfs01_retired_shares:
       - camera
       - tv_slideshow
   tasks:
@@ -33,6 +32,28 @@
         state: present
         update_cache: yes
         cache_valid_time: 3600
+
+    - name: Back up fstab before retiring shares (once, never overwritten)
+      ansible.builtin.copy:
+        src: /etc/fstab
+        dest: /etc/fstab.pre-retire-camera-tv_slideshow
+        remote_src: true
+        force: false
+        mode: preserve
+
+    - name: Retire shares truenas no longer exports (unmount + drop fstab line)
+      ansible.posix.mount:
+        path: "/vsfs01/{{ item }}"
+        state: absent
+      loop: "{{ vsfs01_retired_shares }}"
+      register: retired_mounts
+
+    - name: Reload systemd and clear failed state of retired mount units
+      ansible.builtin.shell: |
+        systemctl daemon-reload
+        systemctl reset-failed vsfs01-camera.mount vsfs01-camera.automount vsfs01-tv_slideshow.mount vsfs01-tv_slideshow.automount || true
+      when: retired_mounts.changed
+      changed_when: true
 
     - name: Create /vsfs01
       ansible.builtin.file:
