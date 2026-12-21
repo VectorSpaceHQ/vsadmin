@@ -1,0 +1,23 @@
+# Limelight SystemCore over USB-C (cdc_ether gadget, interface enx<mac>).
+# SystemCore runs its own DHCP server on its USB interface (172.27.0.1 on
+# Linux/Mac), so the PC is a plain DHCP client. never-default keeps the
+# robot from taking over the default route / DNS.
+[connection]
+id=SystemCore
+type=ethernet
+autoconnect=true
+
+[match]
+interface-name=enx*
+
+[ethernet]
+
+[ipv4]
+method=auto
+never-default=true
+ignore-auto-dns=true
+
+[ipv6]
+method=ignore
+
+[proxy]

@@ -6,48 +6,46 @@
   tasks:
 
     #######################################################################
-    # For RoboRIO comms
-    # https://www.chiefdelphi.com/t/roborio-usb-on-linux/396977
+    # For SystemCore comms (USB-C)
+    # SystemCore runs its own DHCP server on the USB link (172.27.0.1 on
+    # Linux), so the PC only needs a DHCP-client NM profile for enx*.
+    # https://docs.wpilib.org/en/latest/docs/networking/networking-introduction/systemcore-network-troubleshooting.html
     #
-    # Debian Networking Notes: https://www.debian.org/doc/manuals/debian-reference/ch05.en.html#_the_network_interface_name
-    # https://askubuntu.com/questions/1391256/systemd-networking-basics-cannot-switch-from-dhcp-to-static-ip-address
-    #
-  - name: "Install DHCP Server"
-    apt:
-      name: ['isc-dhcp-server']
-
-  - name: "create static ip for usb0. NetworkManager method"
+  - name: "SystemCore USB NetworkManager profile (DHCP client)"
     copy:
-      src: ../config_files/roborio.nmconnection
-      dest: /etc/NetworkManager/system-connections/
+      src: ../config_files/systemcore.nmconnection
+      dest: /etc/NetworkManager/system-connections/systemcore.nmconnection
       owner: root
+      group: root
+      mode: '0600'
+    register: systemcore_nm
+
+    #######################################################################
+    # Retired: roboRIO USB setup (static IP + isc-dhcp-server + udev rule).
+    # Remove what earlier versions of this play deployed.
+  - name: "Remove retired roboRIO network files"
+    file:
+      path: "{{ item }}"
+      state: absent
+    loop:
+      - /etc/NetworkManager/system-connections/roborio.nmconnection
+      - /etc/udev/rules.d/98-rio.rules
+      - /etc/systemd/network/10-roborio.link
+    register: roborio_cleanup
 
   - name: "Reload NM connection files"
     ansible.builtin.command: nmcli connection reload
+    when: systemcore_nm.changed or roborio_cleanup.changed
 
-  - name: "configure /etc/default/isc-dhcp-server"
-    copy:
-      src: ../config_files/isc-dhcp-server
-      dest: /etc/default/
-      owner: root
+  - name: "Reload udev rules after roboRIO cleanup"
+    ansible.builtin.command: udevadm control --reload
+    when: roborio_cleanup.changed
 
-  - name: "configure /etc/dhcp/dhcpd.conf"
-    copy:
-      src: ../config_files/dhcp-dhcpd.conf
-      dest: /etc/dhcp/dhcpd.conf
-      owner: root
-
-  - name: "configure udev rules"
-    copy:
-      src: ../config_files/98-rio.rules
-      dest: /etc/udev/rules.d/
-      owner: root
-
-  - name: "link the usb0 name to the interface"
-    copy:
-      src: ../config_files/10-roborio.link
-      dest: /etc/systemd/network/
-      owner: root
+  - name: "Remove retired isc-dhcp-server (was only used for roboRIO)"
+    apt:
+      name: ['isc-dhcp-server']
+      state: absent
+      purge: yes
 
   - name: "Create PathPlanner Shortcut"
     copy:
@@ -91,4 +89,3 @@
       src: ../config_files/rabbitvcs_svn_submenu_file.desktop
       dest: /usr/share/kio/servicemenus/
       owner: root
-
