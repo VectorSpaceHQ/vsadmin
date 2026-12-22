@@ -20,6 +20,8 @@ FATAL_RE = re.compile(
     r'^fatal: \[(?P<host>[^\]]+)\]: (?P<kind>UNREACHABLE!|FAILED!)\s*=>\s*(?P<rest>.*)$'
 )
 TASK_RE = re.compile(r'^TASK \[(.*?)\]')
+REBOOT_RE = re.compile(r'REBOOT_RESULT\|([^"\r\n]+)')
+REBOOT_MARKER = '=== POST-BUILD REBOOT VERIFICATION ==='
 
 
 def parse_log(text):
@@ -69,9 +71,38 @@ def parse_log(text):
     return recaps, issues
 
 
-def build_report(log_path, rc, stamp):
-    text = log_path.read_text(errors='replace')
-    recaps, issues = parse_log(text)
+def parse_reboots(text):
+    results = []
+    seen = set()
+    for m in REBOOT_RE.finditer(text):
+        parts = m.group(1).split('|', 6)
+        if len(parts) < 6:
+            continue
+        host, reachable, booted, elapsed, boot_time = parts[:5]
+        error = parts[5] if len(parts) > 5 else ''
+        if host in seen:
+            continue
+        seen.add(host)
+        results.append({
+            'host': host.strip(),
+            'reachable': reachable.strip().lower() == 'yes',
+            'booted': booted.strip().lower() == 'yes',
+            'elapsed': elapsed.strip(),
+            'boot_time': boot_time.strip(),
+            'error': error.strip(),
+        })
+    return results
+
+
+def build_report(log_path, rc, stamp, reboot_rc=None):
+    full_text = log_path.read_text(errors='replace')
+    if REBOOT_MARKER in full_text:
+        main_text, reboot_text = full_text.split(REBOOT_MARKER, 1)
+    else:
+        main_text, reboot_text = full_text, ''
+    recaps, issues = parse_log(main_text)
+    reboot_results = parse_reboots(reboot_text)
+    reboot_issues = parse_log(reboot_text)[1] if reboot_text else []
     failed = [r for r in recaps if int(r['failed']) > 0]
     unreachable = [r for r in recaps if int(r['unreachable']) > 0]
     ok = [r for r in recaps if int(r['failed']) == 0 and int(r['unreachable']) == 0]
@@ -82,8 +113,16 @@ def build_report(log_path, rc, stamp):
         f"run_all.yml weekly report {date}: {len(ok)} ok, "
         f"{len(failed)} failed, {len(unreachable)} unreachable"
     )
+    reboot_ok = [r for r in reboot_results if r['reachable'] and r['booted']]
+    reboot_bad = [r for r in reboot_results if not (r['reachable'] and r['booted'])]
+    if reboot_results:
+        subject += f"; reboot {len(reboot_ok)}/{len(reboot_results)} ok"
+
+    rc_line = f"run_all.yml finished at {datetime.now().strftime('%Y-%m-%d %H:%M:%S %Z')} (exit code {rc})."
+    if reboot_rc is not None:
+        rc_line += f" Reboot verification exit code: {reboot_rc}."
     lines = [
-        f"run_all.yml finished at {datetime.now().strftime('%Y-%m-%d %H:%M:%S %Z')} (exit code {rc}).",
+        rc_line,
         f"Log: {log_path} (attached).",
         f"Hosts: {len(ok)} ok, {len(failed)} failed, {len(unreachable)} unreachable; "
         f"{len(changed)} with changes.",
@@ -103,9 +142,9 @@ def build_report(log_path, rc, stamp):
             )
     else:
         lines.append("No PLAY RECAP found in the log (the play may have failed to start).")
-        lines.extend(["", "Last 40 lines of log:", "````"] )
-        lines.extend(text.splitlines()[-40:])
-        lines.append("````")
+        lines.extend(["", "Last 40 lines of log:", "----"])
+        lines.extend(main_text.splitlines()[-40:])
+        lines.append("----")
 
     lines.extend(["", "ISSUES"])
     lines.append("------")
@@ -138,18 +177,51 @@ def build_report(log_path, rc, stamp):
             if not any(i['host'] == host for i in ignored_issues):
                 lines.append(f"- {host}: ignored failure(s) (see log)")
 
+    lines.extend(["", "REBOOT VERIFICATION"])
+    lines.append("-------------------")
+    if reboot_results:
+        lines.append(
+            f"Rebooted, booted and reachable: {len(reboot_ok)}/{len(reboot_results)} hosts"
+            + (f"; problems: {', '.join(r['host'] for r in reboot_bad)}" if reboot_bad else ".")
+        )
+        lines.append("")
+        lines.append(
+            f"{'host':<16} {'reachable':<10} {'booted':<7} {'elapsed':<9} "
+            f"{'boot time':<20} notes"
+        )
+        for r in sorted(reboot_results, key=lambda x: x['host']):
+            lines.append(
+                f"{r['host']:<16} {('yes' if r['reachable'] else 'NO'):<10} "
+                f"{('yes' if r['booted'] else 'NO'):<7} {r['elapsed']:<9} "
+                f"{r['boot_time']:<20} {r['error']}"
+            )
+        if reboot_bad:
+            lines.extend(["", "REBOOT ISSUES"])
+            lines.append("-------------")
+            for r in sorted(reboot_bad, key=lambda x: x['host']):
+                detail = r['error'] or f"reachable={r['reachable']} booted={r['booted']}"
+                lines.append(f"- {r['host']}: {detail}")
+        if reboot_issues:
+            for issue in reboot_issues:
+                if issue['ignored'] or issue['host'] in {r['host'] for r in reboot_bad}:
+                    continue
+                lines.append(f"- {issue['host']} [reboot]: {issue['msg']}")
+    else:
+        lines.append("No reboot verification results found in the log.")
+
     lines.extend(["", "Full log attached; also saved on 10.0.0.204 at " + str(log_path)])
     return subject, '\n'.join(lines) + '\n'
 
 
 def main():
     if len(sys.argv) < 3:
-        print("usage: run_all_report.py LOG RC [STAMP]", file=sys.stderr)
+        print("usage: run_all_report.py LOG RC [STAMP] [REBOOT_RC]", file=sys.stderr)
         return 2
     log_path = Path(sys.argv[1])
     rc = int(sys.argv[2])
     stamp = sys.argv[3] if len(sys.argv) > 3 else datetime.now().strftime('%Y%m%d_%H%M%S')
-    subject, body = build_report(log_path, rc, stamp)
+    reboot_rc = int(sys.argv[4]) if len(sys.argv) > 4 and sys.argv[4] != '' else None
+    subject, body = build_report(log_path, rc, stamp, reboot_rc)
     if os.environ.get('RUN_ALL_REPORT_DRY_RUN') == '1':
         print('Subject:', subject)
         print(body)

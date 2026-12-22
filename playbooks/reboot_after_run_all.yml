@@ -1,0 +1,79 @@
+# Reboot every managed desktop at the end of the weekly run_all.yml build and
+# verify that it boots and is reachable again. Invoked by scripts/run_all_weekly.sh
+# immediately after run_all.yml (kept separate so a manual run_all.yml does not
+# reboot the lab, and so hosts that failed a play still get rebooted/verified).
+- name: Reboot hosts after the full run_all build
+  hosts: office, computer-lab, projectors, lasers, cnc-routers
+  become: yes
+  become_method: su
+  gather_facts: false
+  tasks:
+    - name: Record the boot id before rebooting
+      ansible.builtin.command:
+        argv: [cat, /proc/sys/kernel/random/boot_id]
+      register: reboot_boot_id_before
+      ignore_errors: true
+      ignore_unreachable: true
+      changed_when: false
+      tags: [reboot_after]
+
+    - name: Reboot the host and wait for it to return
+      ansible.builtin.reboot:
+        msg: "Rebooting after weekly run_all.yml build"
+        reboot_timeout: 600
+        connect_timeout: 20
+        post_reboot_delay: 10
+        test_command: whoami
+      register: reboot_result
+      ignore_errors: true
+      ignore_unreachable: true
+      tags: [reboot_after]
+
+    - name: Check the host is reachable after reboot (boot id)
+      ansible.builtin.command:
+        argv: [cat, /proc/sys/kernel/random/boot_id]
+      register: reboot_boot_id_after
+      ignore_errors: true
+      ignore_unreachable: true
+      changed_when: false
+      tags: [reboot_after]
+
+    - name: Check the host is reachable after reboot (boot time)
+      ansible.builtin.command:
+        argv: [uptime, -s]
+      register: reboot_boot_time
+      ignore_errors: true
+      ignore_unreachable: true
+      changed_when: false
+      tags: [reboot_after]
+
+    - name: Work out reboot verification status
+      ansible.builtin.set_fact:
+        reboot_task_ok: "{{ reboot_result is succeeded and not (reboot_result.unreachable | default(false)) }}"
+        reboot_reachable: "{{ reboot_boot_id_after is succeeded and reboot_boot_time is succeeded and not (reboot_boot_id_after.unreachable | default(false)) }}"
+        reboot_booted: >-
+          {{ reboot_boot_id_before is succeeded and reboot_boot_id_after is succeeded
+             and (reboot_boot_id_before.unreachable | default(false)) == false
+             and (reboot_boot_id_after.unreachable | default(false)) == false
+             and (reboot_boot_id_after.stdout | trim) != (reboot_boot_id_before.stdout | trim) }}
+        reboot_elapsed_value: "{{ reboot_result.elapsed | default('-') }}"
+        reboot_boot_time_value: "{{ (reboot_boot_time.stdout | trim) if reboot_boot_time is succeeded and not (reboot_boot_time.unreachable | default(false)) else 'unknown' }}"
+        reboot_error_value: >-
+          {%- if reboot_result is failed -%}
+            {{ reboot_result.msg | default('reboot failed') | replace('|', '/') | replace('"', "'") | replace('\n', ' ') | truncate(240) }}
+          {%- elif reboot_result.unreachable | default(false) -%}
+            unreachable before reboot
+          {%- elif (reboot_boot_id_before is failed) or (reboot_boot_id_before.unreachable | default(false)) -%}
+            unreachable before reboot
+          {%- elif (reboot_boot_id_after is failed) or (reboot_boot_id_after.unreachable | default(false)) or (reboot_boot_time is failed) or (reboot_boot_time.unreachable | default(false)) -%}
+            not reachable after reboot
+          {%- elif (reboot_boot_id_after.stdout | trim) == (reboot_boot_id_before.stdout | trim) -%}
+            boot id did not change
+          {%- else -%}
+          {%- endif -%}
+      tags: [reboot_after]
+
+    - name: Emit reboot verification result
+      ansible.builtin.debug:
+        msg: "REBOOT_RESULT|{{ inventory_hostname }}|{{ 'yes' if reboot_reachable else 'no' }}|{{ 'yes' if reboot_booted else 'no' }}|{{ reboot_elapsed_value }}|{{ reboot_boot_time_value }}|{{ reboot_error_value }}"
+      tags: [reboot_after]
