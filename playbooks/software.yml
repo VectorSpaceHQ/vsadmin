@@ -8,6 +8,10 @@
   become: yes
   become_method: su
   ignore_errors: true
+  vars:
+    slack_deb_url_re: 'https://downloads\.slack-edge\.com/desktop-releases/linux/x64/[0-9.]+/slack-desktop-[0-9.]+-amd64\.deb'
+    slack_version_re: 'slack-desktop-([0-9]+(?:\.[0-9]+)+)-amd64\.deb'
+    etcher_sums_re: '(?m)^([0-9a-f]{64})[ \t]+balena-etcher_[0-9.]+_amd64\.deb[ \t\r]*$'
   tasks:
 
   - name: "Install Debian 13 packages"
@@ -180,17 +184,211 @@
       dest: /usr/share/applications/
       owner: root
 
-  - name: Slack Install
+  # Slack: install the newest official Linux x64 .deb from slack.com. The
+  # download page is read once per run on the controller, so the version is
+  # never hardcoded and a rerun upgrades Slack when a newer build is out. If
+  # the lookup fails (or yields more than one .deb URL) nothing is changed.
+  - name: Look up the latest Slack Linux download from slack.com
+    ansible.builtin.uri:
+      url: "https://slack.com/downloads/instructions/linux?ddl=1&build=deb"
+      return_content: true
+      follow_redirects: all
+      status_code: 200
+      timeout: 30
+    delegate_to: localhost
+    run_once: true
+    check_mode: false
+    register: slack_lookup
+    retries: 3
+    delay: 5
+    until: slack_lookup is succeeded
+    tags: [slack]
+
+  - name: The Slack lookup found exactly one x86_64 .deb and version
+    ansible.builtin.assert:
+      that:
+        - slack_lookup.content | regex_findall(slack_deb_url_re) | unique | length == 1
+        - slack_lookup.content | regex_findall(slack_version_re) | unique | length == 1
+      fail_msg: "Could not determine the latest official Slack .deb from slack.com; nothing changed."
+      quiet: true
+    tags: [slack]
+
+  - name: Work out the Slack version and .deb URL
+    ansible.builtin.set_fact:
+      slack_deb_url: "{{ slack_lookup.content | regex_findall(slack_deb_url_re) | unique | first }}"
+      slack_version: "{{ slack_lookup.content | regex_findall(slack_version_re) | unique | first }}"
+    tags: [slack]
+
+  - name: Check installed Slack version
+    ansible.builtin.command:
+      argv:
+        - dpkg-query
+        - -W
+        - -f
+        - "${Version}"
+        - slack-desktop
+    register: slack_installed
+    changed_when: false
+    failed_when: false
+    tags: [slack]
+
+  - name: Determine whether Slack is missing or older than the latest release
+    ansible.builtin.set_fact:
+      slack_needs_update: "{{ slack_installed.rc != 0 or ((slack_installed.stdout | trim) | length > 0 and (slack_installed.stdout | trim) is version(slack_version, '<')) }}"
+    tags: [slack]
+
+  - name: Note the Slack version
+    ansible.builtin.debug:
+      msg: >-
+        Slack latest={{ slack_version }};
+        installed={{ (slack_installed.stdout | trim) if slack_installed.rc == 0 else 'not installed' }};
+        {{ 'installing' if slack_needs_update else 'up to date' }}
+    tags: [slack]
+
+  - name: Download latest Slack .deb
+    ansible.builtin.get_url:
+      url: "{{ slack_deb_url }}"
+      dest: "/tmp/slack-desktop-{{ slack_version }}-amd64.deb"
+      mode: "0644"
+      timeout: 300
+    when: slack_needs_update
+    tags: [slack]
+
+  - name: Install latest Slack .deb
     ansible.builtin.apt:
-      deb: /vsfs01/packages/slack-desktop-4.47.69-amd64.deb
+      deb: "/tmp/slack-desktop-{{ slack_version }}-amd64.deb"
     environment:
       PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    when: slack_needs_update
+    tags: [slack]
+
+  - name: Remove Slack .deb download
+    ansible.builtin.file:
+      path: "/tmp/slack-desktop-{{ slack_version }}-amd64.deb"
+      state: absent
+    tags: [slack]
 
   - name: Clean up Slack's crap
     ansible.builtin.file:
       path: /etc/apt/sources.list.d/slack.list
       state: absent
     register: slack_repo_file_deletion
+    tags: [slack]
+
+  # balenaEtcher: latest official Linux x64 .deb from GitHub releases
+  # (balena-io/etcher). The release metadata and SHA256SUMS.Linux.x64.txt are
+  # read once per run on the controller, the .deb is cached and hash-verified
+  # in /vsfs01/packages (shared NFS), and installed via apt only when it is
+  # missing or older than the latest release.
+  - name: Look up the latest balenaEtcher release from GitHub
+    ansible.builtin.uri:
+      url: "https://api.github.com/repos/balena-io/etcher/releases/latest"
+      return_content: true
+      status_code: 200
+      timeout: 30
+      headers:
+        Accept: "application/vnd.github+json"
+    delegate_to: localhost
+    run_once: true
+    check_mode: false
+    register: etcher_release
+    retries: 3
+    delay: 5
+    until: etcher_release is succeeded
+    tags: [etcher]
+
+  - name: Work out the latest balenaEtcher version
+    ansible.builtin.set_fact:
+      etcher_version: "{{ etcher_release.json.tag_name | regex_replace('^v', '') }}"
+    tags: [etcher]
+
+  - name: The latest balenaEtcher release has an amd64 .deb asset
+    ansible.builtin.assert:
+      that:
+        - etcher_version is match('^[0-9]+(\.[0-9]+)+$')
+        - etcher_release.json.assets | selectattr('name', 'equalto', 'balena-etcher_' ~ etcher_version ~ '_amd64.deb') | list | length == 1
+      fail_msg: "Could not find balena-etcher_<version>_amd64.deb in the latest balena-io/etcher release; nothing changed."
+      quiet: true
+    tags: [etcher]
+
+  - name: Work out the balenaEtcher .deb name, URL and checksum URL
+    ansible.builtin.set_fact:
+      etcher_deb_name: "balena-etcher_{{ etcher_version }}_amd64.deb"
+      etcher_deb_url: "{{ (etcher_release.json.assets | selectattr('name', 'equalto', 'balena-etcher_' ~ etcher_version ~ '_amd64.deb') | map(attribute='browser_download_url') | list | first) }}"
+      etcher_sums_url: "https://github.com/balena-io/etcher/releases/download/v{{ etcher_version }}/SHA256SUMS.Linux.x64.txt"
+    tags: [etcher]
+
+  - name: Look up the balenaEtcher .deb SHA-256
+    ansible.builtin.uri:
+      url: "{{ etcher_sums_url }}"
+      return_content: true
+      follow_redirects: all
+      status_code: 200
+      timeout: 30
+    delegate_to: localhost
+    run_once: true
+    check_mode: false
+    register: etcher_sums
+    retries: 3
+    delay: 5
+    until: etcher_sums is succeeded
+    tags: [etcher]
+
+  - name: Extract the balenaEtcher .deb SHA-256
+    ansible.builtin.set_fact:
+      etcher_sha256: "{{ (etcher_sums.content | regex_findall(etcher_sums_re) | first) }}"
+    tags: [etcher]
+
+  - name: The balenaEtcher SHA-256 is well formed
+    ansible.builtin.assert:
+      that:
+        - etcher_sha256 is match('^[0-9a-f]{64}$')
+      quiet: true
+    tags: [etcher]
+
+  - name: Check installed balenaEtcher version
+    ansible.builtin.command:
+      argv:
+        - dpkg-query
+        - -W
+        - -f
+        - "${Version}"
+        - balena-etcher
+    register: etcher_installed
+    changed_when: false
+    failed_when: false
+    tags: [etcher]
+
+  - name: Determine whether balenaEtcher is missing or older than the latest release
+    ansible.builtin.set_fact:
+      etcher_needs_update: "{{ etcher_installed.rc != 0 or ((etcher_installed.stdout | trim) | length > 0 and (etcher_installed.stdout | trim) is version(etcher_version, '<')) }}"
+    tags: [etcher]
+
+  - name: Note the balenaEtcher version
+    ansible.builtin.debug:
+      msg: >-
+        balenaEtcher latest={{ etcher_version }};
+        installed={{ (etcher_installed.stdout | trim) if etcher_installed.rc == 0 else 'not installed' }};
+        {{ 'installing' if etcher_needs_update else 'up to date' }}
+    tags: [etcher]
+
+  - name: Download balenaEtcher .deb to the shared packages directory
+    ansible.builtin.get_url:
+      url: "{{ etcher_deb_url }}"
+      dest: "/vsfs01/packages/{{ etcher_deb_name }}"
+      checksum: "sha256:{{ etcher_sha256 }}"
+      mode: "0644"
+      timeout: 300
+    run_once: true
+    tags: [etcher]
+
+  - name: Install balenaEtcher .deb
+    ansible.builtin.apt:
+      deb: "/vsfs01/packages/{{ etcher_deb_name }}"
+    environment:
+      PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    when: etcher_needs_update
+    tags: [etcher]
 
   # - name: VSCode
   #   apt:

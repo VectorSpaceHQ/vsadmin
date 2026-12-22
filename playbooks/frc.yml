@@ -3,6 +3,11 @@
   become_method: su
   environment:
     PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"  
+  vars:
+    # Empty = newest release on the allwpilib releases page (prereleases
+    # included). Set e.g. -e wpilib_version_pin=2027.1-1.0-beta to pin.
+    wpilib_version_pin: ""
+    wpilib_releases_url: "https://api.github.com/repos/wpilibsuite/allwpilib/releases?per_page=10"
   tasks:
 
     #######################################################################
@@ -89,3 +94,277 @@
       src: ../config_files/rabbitvcs_svn_submenu_file.desktop
       dest: /usr/share/kio/servicemenus/
       owner: root
+
+  #######################################################################
+  # WPILib (latest official release, Linux x64). The installer tarball and
+  # extracted installer stay in /vsfs01/packages (shared packages), while
+  # WPILib itself is installed to /opt/wpilib/<year> on each host's local
+  # disk and made readable/executable by LDAP members (group members). The
+  # generated VS Code launcher is patched to keep each user's profile under
+  # ~/.config/wpilib-vscode-<year> while sharing the extensions in /opt.
+  #######################################################################
+  - name: Query GitHub for recent WPILib releases
+    ansible.builtin.uri:
+      url: "{{ wpilib_releases_url }}"
+      headers:
+        Accept: "application/vnd.github+json"
+      return_content: true
+      status_code: 200
+      timeout: 60
+    delegate_to: localhost
+    run_once: true
+    check_mode: false
+    register: wpilib_releases
+    retries: 3
+    delay: 5
+    until: wpilib_releases is succeeded
+    tags: [wpilib]
+
+  - name: Work out the WPILib version to install
+    ansible.builtin.set_fact:
+      wpilib_version: "{{ wpilib_version_pin if wpilib_version_pin | length > 0 else (wpilib_releases.json | map(attribute='tag_name') | map('regex_replace', '^v', '') | list | first) }}"
+    tags: [wpilib]
+
+  - name: The WPILib version is well formed
+    ansible.builtin.assert:
+      that:
+        - wpilib_version is match('^[0-9]+\.[0-9]+.*$')
+        - wpilib_version_pin | length == 0 or wpilib_version == wpilib_version_pin
+      quiet: true
+    tags: [wpilib]
+
+  - name: Work out WPILib paths and download URL
+    ansible.builtin.set_fact:
+      wpilib_year: "{{ wpilib_version.split('.')[0] }}"
+      wpilib_tarball_name: "WPILib_Linux-x64-{{ wpilib_version }}.tar.gz"
+      wpilib_tarball_url: "https://packages.wpilib.org/installer/v{{ wpilib_version }}/WPILib_Linux-x64-{{ wpilib_version }}.tar.gz"
+      wpilib_installer_dir: "/vsfs01/packages/WPILib_Linux-x64-{{ wpilib_version }}"
+      wpilib_install_dir: "/opt/wpilib/{{ wpilib_version.split('.')[0] }}"
+    tags: [wpilib]
+
+  - name: Check that the WPILib Linux x64 installer exists on packages.wpilib.org
+    ansible.builtin.uri:
+      url: "{{ wpilib_tarball_url }}"
+      method: HEAD
+      status_code: 200
+      timeout: 30
+    delegate_to: localhost
+    run_once: true
+    check_mode: false
+    tags: [wpilib]
+
+  - name: Note the WPILib version being installed
+    ansible.builtin.debug:
+      msg: "WPILib {{ wpilib_version }} [{{ 'pinned' if wpilib_version_pin | length > 0 else 'latest' }}] from {{ wpilib_tarball_url }}"
+    run_once: true
+    tags: [wpilib]
+
+  - name: Download the WPILib Linux installer tarball to the shared packages directory
+    ansible.builtin.get_url:
+      url: "{{ wpilib_tarball_url }}"
+      dest: "/vsfs01/packages/{{ wpilib_tarball_name }}"
+      mode: "0644"
+      timeout: 1800
+    run_once: true
+    tags: [wpilib]
+
+  - name: Extract the WPILib installer on the shared packages directory
+    ansible.builtin.command:
+      argv:
+        - tar
+        - -xzf
+        - "/vsfs01/packages/{{ wpilib_tarball_name }}"
+        - -C
+        - /vsfs01/packages
+      creates: "{{ wpilib_installer_dir }}/WPILibInstallerVersion.txt"
+    run_once: true
+    tags: [wpilib]
+
+  - name: Check the installed WPILib version marker in /opt
+    ansible.builtin.command:
+      argv:
+        - cat
+        - "{{ wpilib_install_dir }}/.vs-installed-version"
+    register: wpilib_installed_version
+    changed_when: false
+    failed_when: false
+    tags: [wpilib]
+
+  - name: Check free space in /opt for WPILib
+    ansible.builtin.command:
+      argv:
+        - df
+        - -B1
+        - --output=avail
+        - /opt
+    register: wpilib_opt_space
+    changed_when: false
+    when: wpilib_installed_version.rc != 0 or (wpilib_installed_version.stdout | trim) != wpilib_version
+    tags: [wpilib]
+
+  - name: Check there is enough free space in /opt for WPILib
+    ansible.builtin.assert:
+      that:
+        - (wpilib_opt_space.stdout_lines | last | trim | int) >= 6000000000
+      fail_msg: "Not enough free space in /opt for WPILib ({{ ((wpilib_opt_space.stdout_lines | last | trim | int) / 1048576) | round(0) | int }} MiB available, need about 6000 MiB); nothing installed on this host."
+      quiet: true
+    when: wpilib_installed_version.rc != 0 or (wpilib_installed_version.stdout | trim) != wpilib_version
+    tags: [wpilib]
+
+  - name: Create a temporary home for the WPILib installer
+    ansible.builtin.file:
+      path: /tmp/wpilib-installer-home
+      state: directory
+      owner: root
+      group: root
+      mode: "0700"
+    tags: [wpilib]
+
+  - name: Install WPILib {{ wpilib_version }} to /opt
+    ansible.builtin.command:
+      argv:
+        - "{{ wpilib_installer_dir }}/WPILibInstaller-CLI"
+        - --force
+      chdir: "{{ wpilib_installer_dir }}"
+    environment:
+      HOME: /tmp/wpilib-installer-home
+      XDG_DATA_HOME: /opt
+      PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+    when: wpilib_installed_version.rc != 0 or (wpilib_installed_version.stdout | trim) != wpilib_version
+    tags: [wpilib]
+
+  - name: Remove the temporary home for the WPILib installer
+    ansible.builtin.file:
+      path: /tmp/wpilib-installer-home
+      state: absent
+    tags: [wpilib]
+
+  - name: Record the installed WPILib version
+    ansible.builtin.copy:
+      content: "{{ wpilib_version }}\n"
+      dest: "{{ wpilib_install_dir }}/.vs-installed-version"
+      owner: root
+      group: members
+      mode: "0644"
+    when: wpilib_installed_version.rc != 0 or (wpilib_installed_version.stdout | trim) != wpilib_version
+    tags: [wpilib]
+
+  - name: Make WPILib executable by LDAP members and create a writable logs directory
+    ansible.builtin.shell:
+      executable: /bin/bash
+      cmd: |
+        set -e
+        chown root:members "{{ wpilib_install_dir }}"
+        find "{{ wpilib_install_dir }}" -exec chown -h root:members {} +
+        chmod -R a+rX "{{ wpilib_install_dir }}"
+        chmod -R g+rwX "{{ wpilib_install_dir }}/vscode/VSCode-linux-x64/data"
+        find "{{ wpilib_install_dir }}/vscode/VSCode-linux-x64/data" -type d -exec chmod g+s {} +
+        mkdir -p "{{ wpilib_install_dir }}/logs"
+        chmod 1777 "{{ wpilib_install_dir }}/logs"
+        touch "{{ wpilib_install_dir }}/logs/wpilibtoollog.txt"
+        chmod 0666 "{{ wpilib_install_dir }}/logs/wpilibtoollog.txt"
+    tags: [wpilib]
+
+  - name: Patch the WPILib VS Code launcher for per-user profiles and shared extensions
+    ansible.builtin.copy:
+      dest: "{{ wpilib_install_dir }}/wpilibcode/wpilibcode{{ wpilib_year }}"
+      owner: root
+      group: members
+      mode: "0755"
+      content: |
+        #!/usr/bin/env bash
+        SCRIPT_PATH="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
+        INSTALL_ROOT="$(realpath "$SCRIPT_PATH/..")"
+        SANDBOX_PATH="$(realpath "$(find "$INSTALL_ROOT/vscode" -type f -name chrome-sandbox | head -n1)")"
+        CODE_PATH="$(realpath "$(find "$INSTALL_ROOT/vscode" -type f -path '*/bin/code' | head -n1)")"
+        EXTENSIONS_DIR="$INSTALL_ROOT/vscode/VSCode-linux-x64/data/extensions"
+        DEFAULT_SETTINGS="$INSTALL_ROOT/vscode/VSCode-linux-x64/data/user-data/User/settings.json"
+        PROFILE_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/wpilib-vscode-{{ wpilib_year }}"
+        mkdir -p "$PROFILE_DIR/User"
+        if [ ! -f "$PROFILE_DIR/User/settings.json" ] && [ -f "$DEFAULT_SETTINGS" ]; then
+          cp "$DEFAULT_SETTINGS" "$PROFILE_DIR/User/settings.json"
+        fi
+        CODE_ARGS=(--user-data-dir "$PROFILE_DIR" --extensions-dir "$EXTENSIONS_DIR")
+        if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" = "0" ] || [ "$(stat -c "%U" "$SANDBOX_PATH")" = "root" ] || [ -f "/etc/apparmor.wpilibcode" ]; then
+          "$CODE_PATH" "${CODE_ARGS[@]}" "$@"
+        else
+          "$CODE_PATH" --no-sandbox "${CODE_ARGS[@]}" "$@"
+        fi
+    tags: [wpilib]
+
+  - name: Install system-wide WPILib desktop launchers
+    ansible.builtin.copy:
+      dest: "/usr/share/applications/{{ item.file }}"
+      owner: root
+      group: root
+      mode: "0644"
+      content: |
+        #!/usr/bin/env xdg-open
+        [Desktop Entry]
+        Version=1.0
+        Type=Application
+        Categories={{ item.categories }}
+        Name={{ item.name }} {{ wpilib_year }}
+        Comment={{ item.comment | default(item.name ~ ' tool for the ' ~ wpilib_year ~ ' FIRST Robotics Competition season') }}
+        Exec={{ item.exec }}
+        Icon={{ wpilib_install_dir }}/icons/{{ item.icon }}
+        Terminal=false
+        StartupNotify=true
+        StartupWMClass={{ item.wmclass }}
+    loop:
+      - file: "WPILib_VS_Code_{{ wpilib_year }}.desktop"
+        name: "WPILib VS Code"
+        categories: "Development"
+        comment: "Official C++/Java IDE for WPILib for FRC & FTC"
+        exec: "{{ wpilib_install_dir }}/wpilibcode/wpilibcode{{ wpilib_year }}"
+        icon: "wpilib-icon-256.png"
+        wmclass: "WPILib_VS_Code_{{ wpilib_year }}"
+      - file: "AdvantageScope_WPILib_{{ wpilib_year }}.desktop"
+        name: "AdvantageScope (WPILib)"
+        categories: "Robotics;Science"
+        exec: "{{ wpilib_install_dir }}/advantagescope/advantagescope-wpilib"
+        icon: "advantagescope.png"
+        wmclass: "AdvantageScope (WPILib)"
+      - file: "Elastic_WPILib_{{ wpilib_year }}.desktop"
+        name: "Elastic (WPILib)"
+        categories: "Robotics;Science"
+        exec: "{{ wpilib_install_dir }}/elastic/elastic_dashboard"
+        icon: "elastic.png"
+        wmclass: "elastic_dashboard"
+      - file: "Glass_{{ wpilib_year }}.desktop"
+        name: "Glass"
+        categories: "Robotics;Science"
+        exec: "{{ wpilib_install_dir }}/tools/glass"
+        icon: "glass.png"
+        wmclass: "Glass - DISCONNECTED"
+      - file: "OutlineViewer_{{ wpilib_year }}.desktop"
+        name: "OutlineViewer"
+        categories: "Robotics;Science"
+        exec: "{{ wpilib_install_dir }}/tools/outlineviewer"
+        icon: "outlineviewer.png"
+        wmclass: "OutlineViewer - DISCONNECTED"
+      - file: "DataLogTool_{{ wpilib_year }}.desktop"
+        name: "DataLogTool"
+        categories: "Robotics;Science"
+        exec: "{{ wpilib_install_dir }}/tools/datalogtool"
+        icon: "datalogtool.png"
+        wmclass: "Datalog Tool"
+      - file: "SysId_{{ wpilib_year }}.desktop"
+        name: "SysId"
+        categories: "Robotics;Science"
+        exec: "{{ wpilib_install_dir }}/tools/sysid"
+        icon: "sysid.png"
+        wmclass: "System Identification"
+      - file: "WPIcal_{{ wpilib_year }}.desktop"
+        name: "WPIcal"
+        categories: "Robotics;Science"
+        exec: "{{ wpilib_install_dir }}/tools/wpical"
+        icon: "wpical.png"
+        wmclass: "WPIcal"
+      - file: "WPILib_Documentation_{{ wpilib_year }}.desktop"
+        name: "WPILib Documentation"
+        categories: "Robotics;Science"
+        exec: "xdg-open \"{{ wpilib_install_dir }}/documentation/frc-docs/index.html\""
+        icon: "wpilib-icon-256.png"
+        wmclass: "WPILib Documentation"
+    tags: [wpilib]
