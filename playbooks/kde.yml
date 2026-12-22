@@ -1,8 +1,9 @@
 # KDE Plasma (6, Debian 13) desktop customisations for the lab machines, plus the
 # lab polkit power policy shared with the lasers.
 #
-# Two plays: the Plasma defaults (system-wide files under /etc/xdg and PAM-safe
-# drop-ins) for office/computer-lab/projectors, and the lab power rules for
+# Three plays: the Plasma defaults (system-wide files under /etc/xdg and PAM-safe
+# drop-ins) for office/computer-lab/projectors, the same empty-session login
+# default for lasers and CNC routers, and the lab power rules for
 # office/computer-lab/projectors/lasers.
 #
 # Obsolete: the commented-out per-user block below (loop over /vsfs01/home/*) is from
@@ -460,3 +461,40 @@
             }
         });
     tags: [lab_power_polkit]
+
+# ---------------------------------------------------------------------------
+# Lasers and CNC routers also run Plasma but are not in the Plasma-defaults
+# play above. Give them the same "Start with an empty session" login default
+# so applications open at logout are not relaunched when the next user logs in.
+# ---------------------------------------------------------------------------
+- hosts: lasers, cnc-routers
+  become: yes
+  become_method: su
+  tasks:
+  - name: List per-user ksmserverrc files that restore previous sessions
+    ansible.builtin.shell:
+      cmd: "grep -lE '^loginMode=(restorePreviousLogout|restoreSavedSession)$' /vsfs01/home/*/.config/ksmserverrc /home/*/.config/ksmserverrc 2>/dev/null || true"
+    register: user_ksmserverrc_restore_lasers
+    changed_when: false
+    tags: [kde_empty_session]
+
+  - name: Start with an empty session for users with a restore override
+    ansible.builtin.replace:
+      path: "{{ item }}"
+      regexp: '(?m)^loginMode=.*$'
+      replace: 'loginMode=emptySession'
+    loop: "{{ user_ksmserverrc_restore_lasers.stdout_lines }}"
+    failed_when: false
+    tags: [kde_empty_session]
+
+  - name: KDE default - start with an empty session on login
+    community.general.ini_file:
+      path: /etc/xdg/ksmserverrc
+      section: General
+      option: loginMode
+      value: emptySession
+      no_extra_spaces: true
+      owner: root
+      group: root
+      mode: "0644"
+    tags: [kde_empty_session]
