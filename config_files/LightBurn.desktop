@@ -2,8 +2,9 @@
 [Desktop Entry]
 Type=Application
 Terminal=false
-Exec=/vsfs01/opt/lightburn
+Exec=/vsfs01/opt/lightburn %f
 Name=LightBurn
 Comment=Better Software For Laser Cutters
 Icon=/vsfs01/opt/LightBurn/LightBurn.png
-Categories=Graphics
+Categories=Graphics;
+MimeType=application/x-lightburn-lbrn2;

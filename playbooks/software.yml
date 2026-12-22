@@ -147,12 +147,6 @@
   #     dest: /opt/
   #     owner: root
 
-  - name: LightBurn Desktop file
-    copy:
-      src: ../config_files/LightBurn.desktop
-      dest: /usr/share/applications/
-      owner: root
-
   - name: Lightburn license install
     copy:
       src: ../config_files/lightburn.ldata
@@ -397,6 +391,68 @@
   # - name: VSCode2
   #   command: apt install /vsfs01/home/aspontarelli/ansible/config_files/code_1.93.1-1726079302_amd64.deb -y
 
+#############################################################################################
+# Associate .lbrn2 (LightBurn project) files with LightBurn for all users on all hosts.
+# The AppImage does not register a MIME type for its project files. Define one, add it to
+# the system-wide desktop entry, and set LightBurn as the default handler. Per-user
+# mimeapps.list files without a specific lbrn2 entry fall back to /etc/xdg/mimeapps.list.
+- name: Associate LightBurn .lbrn2 files for all users
+  hosts: computer-lab, office, projectors, lasers, cnc-routers
+  become: yes
+  become_method: su
+  vars:
+    lightburn_mime: application/x-lightburn-lbrn2
+    lightburn_desktop: LightBurn.desktop
+  tasks:
+  - name: Register the LightBurn project MIME type
+    ansible.builtin.copy:
+      dest: /usr/share/mime/packages/lightburn-lbrn2.xml
+      owner: root
+      group: root
+      mode: "0644"
+      content: |
+        <?xml version="1.0" encoding="UTF-8"?>
+        <mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+          <mime-type type="{{ lightburn_mime }}">
+            <comment>LightBurn project</comment>
+            <sub-class-of type="application/xml"/>
+            <glob pattern="*.lbrn2"/>
+          </mime-type>
+        </mime-info>
+    register: lightburn_mime_registered
+    tags: [lightburn]
 
+  - name: Install LightBurn desktop entry with .lbrn2 MIME type
+    ansible.builtin.copy:
+      src: ../config_files/LightBurn.desktop
+      dest: "/usr/share/applications/{{ lightburn_desktop }}"
+      owner: root
+      group: root
+      mode: "0644"
+    register: lightburn_desktop_installed
+    tags: [lightburn]
 
-      
+  - name: Set LightBurn as the system default for .lbrn2 files
+    community.general.ini_file:
+      path: /etc/xdg/mimeapps.list
+      section: Default Applications
+      option: "{{ lightburn_mime }}"
+      value: "{{ lightburn_desktop }}"
+      no_extra_spaces: true
+      owner: root
+      group: root
+      mode: "0644"
+    register: lightburn_default_set
+    tags: [lightburn]
+
+  - name: Update shared MIME database for LightBurn
+    ansible.builtin.command: update-mime-database /usr/share/mime
+    when: lightburn_mime_registered is changed
+    changed_when: true
+    tags: [lightburn]
+
+  - name: Update desktop database for LightBurn
+    ansible.builtin.command: update-desktop-database /usr/share/applications
+    when: lightburn_desktop_installed is changed or lightburn_default_set is changed
+    changed_when: true
+    tags: [lightburn]
