@@ -11,6 +11,7 @@
     # For stable releases instead of weeklies, use: freecad_tag_pattern: "^[0-9]"
     freecad_tag_pattern: "^weekly-"
     freecad_asset_pattern: ".*Linux-x86_64.*\\.AppImage$"
+    fc_keep_appimages: 2     # newest AppImage files to keep in /opt
     mime_defaults:
       application/x-extension-fcstd: freecad-latest.desktop
       model/step: freecad-latest.desktop
@@ -164,6 +165,28 @@
       src: "{{ ('/opt/' ~ (freecad_appimage | regex_replace('[.]AppImage$', '')) ~ '.extracted/AppRun') if freecad_extracted.stat.exists else ('/opt/' ~ freecad_appimage) }}"
       dest: /opt/freecad-official
       state: link
+
+  - name: Remove old FreeCAD AppImages (keeps the newest few and any in use)
+    tags: freecad_prune
+    ansible.builtin.shell:
+      cmd: |
+        set -u
+        n=0
+        declared=""
+        for lnk in /opt/freecad-official /opt/freecad; do
+          [ -L "$lnk" ] && declared="$declared $(basename "$(readlink "$lnk")")"
+        done
+        for f in $(ls -t /opt/FreeCAD_*.AppImage 2>/dev/null); do
+          n=$((n+1))
+          [ "$n" -le {{ fc_keep_appimages }} ] && continue
+          base=$(basename "$f")
+          case " $declared " in *" $base "*) echo "kept (linked): $f"; continue;; esac
+          if pgrep -f -- "$base" >/dev/null; then echo "kept (in use): $f"; continue; fi
+          rm -f -- "$f" && echo "removed $f"
+        done
+      executable: /bin/bash
+    register: fc_appimage_prune
+    changed_when: "'removed ' in fc_appimage_prune.stdout"
 
   - name: "Install FreeCAD latest stable official desktop file"
     copy:
