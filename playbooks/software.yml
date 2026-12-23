@@ -126,7 +126,17 @@
     ansible.posix.synchronize:
       src: /vsfs01/home/aspontarelli/.config/PrusaSlicer/
       dest: /home/vectorspace/.config/PrusaSlicer
-      #owner: vectorspace
+
+  # synchronize uses rsync -a, so the copied tree keeps aspontarelli:members
+  # ownership and vectorspace cannot write or prune its cache (PrusaSlicer
+  # aborts on cache cleanup). Re-own the tree after every sync.
+  - name: Prusa-slicer profiles owned by vectorspace user
+    file:
+      path: /home/vectorspace/.config/PrusaSlicer
+      state: directory
+      owner: vectorspace
+      group: vectorspace
+      recurse: yes
 
   - name: Prusa-slicer /vsfs01/opt Desktop file
     copy:
