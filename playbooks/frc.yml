@@ -292,6 +292,76 @@
         fi
     tags: [wpilib]
 
+  - name: Find the JDK bundled with WPILib
+    ansible.builtin.shell:
+      executable: /bin/bash
+      cmd: |
+        set -o pipefail
+        ls -d "{{ wpilib_install_dir }}"/jdk/*/bin/java 2>/dev/null | sort -V | tail -1
+    register: wpilib_jdk_java
+    changed_when: false
+    failed_when: (wpilib_jdk_java.rc != 0) or ((wpilib_jdk_java.stdout | trim) == '')
+    tags: [wpilib, wpilib_java]
+
+  - name: Record the bundled WPILib JDK path
+    ansible.builtin.set_fact:
+      wpilib_jdk_dir: "{{ (wpilib_jdk_java.stdout | trim) | dirname | dirname }}"
+    tags: [wpilib, wpilib_java]
+
+  - name: Check the bundled WPILib JDK exists
+    ansible.builtin.stat:
+      path: "{{ wpilib_jdk_dir }}/bin/java"
+    register: wpilib_jdk_stat
+    tags: [wpilib, wpilib_java]
+
+  - name: Assert the bundled WPILib JDK is present
+    ansible.builtin.assert:
+      that:
+        - wpilib_jdk_stat.stat.exists
+      quiet: true
+    tags: [wpilib, wpilib_java]
+
+  - name: Set the WPILib JDK environment for login shells
+    ansible.builtin.copy:
+      dest: /etc/profile.d/wpilib-java.sh
+      owner: root
+      group: root
+      mode: "0644"
+      content: |
+        # Managed by Ansible (frc.yml): use the JDK bundled with WPILib for robot builds.
+        if [ -x "{{ wpilib_jdk_dir }}/bin/java" ]; then
+          export JAVA_HOME="{{ wpilib_jdk_dir }}"
+          case ":$PATH:" in
+            *":$JAVA_HOME/bin:"*) ;;
+            *) export PATH="$JAVA_HOME/bin:$PATH" ;;
+          esac
+        fi
+    tags: [wpilib, wpilib_java]
+
+  - name: Set the WPILib JDK environment for interactive shells
+    ansible.builtin.blockinfile:
+      path: /etc/bash.bashrc
+      owner: root
+      group: root
+      mode: "0644"
+      marker: "# {mark} ANSIBLE MANAGED BLOCK wpilib-java"
+      block: |
+        if [ -x "{{ wpilib_jdk_dir }}/bin/java" ]; then
+          export JAVA_HOME="{{ wpilib_jdk_dir }}"
+          case ":$PATH:" in
+            *":$JAVA_HOME/bin:"*) ;;
+            *) export PATH="$JAVA_HOME/bin:$PATH" ;;
+          esac
+        fi
+    tags: [wpilib, wpilib_java]
+
+  - name: Point WPILib VS Code default settings at the bundled JDK
+    ansible.builtin.replace:
+      path: "{{ wpilib_install_dir }}/vscode/VSCode-linux-x64/data/user-data/User/settings.json"
+      regexp: '("java\.jdt\.ls\.java\.home"\s*:\s*)"[^"]*"'
+      replace: '\1"{{ wpilib_jdk_dir }}"'
+    tags: [wpilib, wpilib_java]
+
   - name: Install system-wide WPILib desktop launchers
     ansible.builtin.copy:
       dest: "/usr/share/applications/{{ item.file }}"
