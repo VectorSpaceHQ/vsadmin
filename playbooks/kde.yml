@@ -387,12 +387,32 @@
       mode: "0755"
     tags: [numlock]
 
+  # LightDM 1.32 starts Wayland sessions too (Plasma Wayland); it runs
+  # display-setup-script for every seat. numlockx needs an X display, so a bare
+  # "numlockx on" exits 1 for a Wayland seat and LightDM aborts the session
+  # ("Stopping display server due to failed setup script"). Use a wrapper that
+  # skips cleanly when DISPLAY is unset and always exits 0.
+  - name: Install LightDM NumLock wrapper script
+    ansible.builtin.copy:
+      dest: /usr/local/bin/lightdm-numlockx
+      content: |
+        #!/bin/sh
+        # Run numlockx only for X seats; always succeed so Wayland seats work.
+        if [ -n "${DISPLAY:-}" ] && [ -x /usr/bin/numlockx ]; then
+          /usr/bin/numlockx on >/dev/null 2>&1 || true
+        fi
+        exit 0
+      owner: root
+      group: root
+      mode: "0755"
+    tags: [numlock]
+
   - name: Turn NumLock on for the LightDM greeter and new X sessions
     ansible.builtin.copy:
       dest: /etc/lightdm/lightdm.conf.d/50-numlock.conf
       content: |
         [Seat:*]
-        display-setup-script=/usr/bin/numlockx on
+        display-setup-script=/usr/local/bin/lightdm-numlockx
       owner: root
       group: root
       mode: "0644"
