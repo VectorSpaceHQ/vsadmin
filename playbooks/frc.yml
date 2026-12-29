@@ -438,3 +438,226 @@
         icon: "wpilib-icon-256.png"
         wmclass: "WPILib Documentation"
     tags: [wpilib]
+
+#######################################################################
+# Plume FreeCAD addon (fork: https://github.com/spontarelliam/plume)
+#
+# Plume is installed system-wide under /opt/plume from the fork and
+# linked into the extracted FreeCAD tree's Mod directory so every user
+# gets the Plume workbench. Its Python dependency (inventree) goes into
+# FreeCAD's bundled Python, and a .pth file puts the checkout and its
+# vendored `svn` package on FreeCAD's Python path. The AppImage's Mod
+# directory is read-only, so /opt/freecad-official must already point at
+# an extracted tree (freecad_install.yml --tags freecad_machines).
+# To run just this play:
+#   ansible-playbook -i hosts playbooks/frc.yml -u root -e ansible_become=false \
+#     --tags plume [--limit <host>]
+# Pin a branch/tag/commit with -e plume_version=<ref>.
+#######################################################################
+- name: Install Plume FreeCAD addon
+  hosts: computer-lab, projectors, office
+  become: yes
+  become_method: su
+  tags: plume
+  vars:
+    plume_repo_url: "https://github.com/spontarelliam/plume.git"
+    plume_version: "main"
+    plume_install_dir: /opt/plume
+    # pyproject.toml requires inventree >=0.23.2,<0.24.0
+    plume_inventree_version: "0.23.2"
+    plume_packages_dir: /vsfs01/packages
+  tasks:
+  - name: "Plume: look at the freecad-official link"
+    ansible.builtin.stat:
+      path: /opt/freecad-official
+      follow: false
+    register: plume_fc_link
+
+  - name: "Plume: refuse to continue unless FreeCAD is an extracted AppImage"
+    ansible.builtin.assert:
+      that:
+        - plume_fc_link.stat.islnk | default(false)
+        - (plume_fc_link.stat.lnk_source | basename) == 'AppRun'
+      fail_msg: >-
+        /opt/freecad-official must point at an extracted FreeCAD AppRun
+        (/opt/FreeCAD_weekly-*.extracted/AppRun). Run
+        `ansible-playbook -i hosts playbooks/freecad_install.yml --tags freecad_machines`
+        on this host first.
+      quiet: true
+
+  - name: "Plume: set the FreeCAD root and Mod directory"
+    ansible.builtin.set_fact:
+      plume_fc_root: "{{ plume_fc_link.stat.lnk_source | dirname }}"
+      plume_fc_mod: "{{ (plume_fc_link.stat.lnk_source | dirname) }}/usr/Mod"
+
+  - name: "Plume: check FreeCAD's Mod directory and Python interpreter"
+    ansible.builtin.stat:
+      path: "{{ item }}"
+    loop:
+      - "{{ plume_fc_mod }}"
+      - "{{ plume_fc_root }}/usr/bin/python"
+    register: plume_fc_paths
+
+  - name: "Plume: assert the extracted FreeCAD tree is complete"
+    ansible.builtin.assert:
+      that:
+        - plume_fc_paths.results[0].stat.isdir | default(false)
+        - plume_fc_paths.results[1].stat.exists | default(false)
+      fail_msg: "{{ plume_fc_mod }} or {{ plume_fc_root }}/usr/bin/python is missing"
+      quiet: true
+
+  - name: "Plume: find FreeCAD's Python site-packages directory"
+    ansible.builtin.command:
+      argv:
+        - "{{ plume_fc_root }}/usr/bin/python"
+        - -c
+        - "import sysconfig; print(sysconfig.get_paths()['purelib'])"
+    register: plume_site_packages_cmd
+    changed_when: false
+    check_mode: false
+
+  - name: "Plume: record FreeCAD's Python site-packages directory"
+    ansible.builtin.set_fact:
+      plume_site_packages: "{{ plume_site_packages_cmd.stdout | trim }}"
+
+  - name: "Plume: check FreeCAD's Python has the inventree dependencies"
+    ansible.builtin.command:
+      argv:
+        - "{{ plume_fc_root }}/usr/bin/python"
+        - -c
+        - "import requests, urllib3"
+    register: plume_py_deps
+    changed_when: false
+    check_mode: false
+    failed_when: false
+
+  - name: "Plume: assert requests and urllib3 are available to FreeCAD"
+    ansible.builtin.assert:
+      that:
+        - plume_py_deps.rc == 0
+      fail_msg: "FreeCAD's Python cannot import requests/urllib3, which inventree needs"
+      quiet: true
+
+  - name: "Plume: install git (required to fetch the fork)"
+    ansible.builtin.apt:
+      name: git
+      state: present
+
+  - name: "Plume: clone or update the fork in /opt/plume"
+    ansible.builtin.git:
+      repo: "{{ plume_repo_url }}"
+      dest: "{{ plume_install_dir }}"
+      version: "{{ plume_version }}"
+      force: true
+      accept_hostkey: true
+
+  - name: "Plume: make the checkout readable by LDAP members"
+    ansible.builtin.shell:
+      cmd: |
+        set -eu
+        if [ -n "$(find "{{ plume_install_dir }}" -path "{{ plume_install_dir }}/.git" -prune -o \( ! -user root -o ! -group members \) -print -quit)" ]; then
+          chown -Rh root:members "{{ plume_install_dir }}"
+          echo chowned
+        fi
+        chmod -R a+rX "{{ plume_install_dir }}"
+      executable: /bin/bash
+    register: plume_perms
+    changed_when: "'chowned' in plume_perms.stdout"
+
+  - name: "Plume: query PyPI for the inventree release"
+    ansible.builtin.uri:
+      url: "https://pypi.org/pypi/inventree/{{ plume_inventree_version }}/json"
+      return_content: true
+      status_code: 200
+      timeout: 30
+    delegate_to: localhost
+    run_once: true
+    check_mode: false
+    register: plume_inventree_pypi
+
+  - name: "Plume: pick the inventree wheel from the PyPI release"
+    ansible.builtin.set_fact:
+      plume_inventree_wheel: >-
+        {{ plume_inventree_pypi.json.urls
+           | selectattr('packagetype', 'equalto', 'bdist_wheel')
+           | list | first | default({}) }}
+    run_once: true
+
+  - name: "Plume: fail unless a wheel with a sha256 is available"
+    ansible.builtin.assert:
+      that:
+        - plume_inventree_wheel.filename is defined
+        - plume_inventree_wheel.filename is match('^inventree-')
+        - plume_inventree_wheel.digests.sha256 is defined
+      quiet: true
+    run_once: true
+
+  - name: "Plume: download the inventree wheel to shared packages"
+    ansible.builtin.get_url:
+      url: "{{ plume_inventree_wheel.url }}"
+      dest: "{{ plume_packages_dir }}/{{ plume_inventree_wheel.filename }}"
+      checksum: "sha256:{{ plume_inventree_wheel.digests.sha256 }}"
+      mode: "0644"
+      timeout: 120
+    run_once: true
+
+  - name: "Plume: check the inventree version in FreeCAD's Python"
+    ansible.builtin.command:
+      argv:
+        - "{{ plume_fc_root }}/usr/bin/python"
+        - -c
+        - "import importlib.metadata as m; print(m.version('inventree'))"
+    register: plume_inventree_installed
+    changed_when: false
+    failed_when: false
+    check_mode: false
+
+  - name: "Plume: install inventree into FreeCAD's Python"
+    ansible.builtin.command:
+      argv:
+        - "{{ plume_fc_root }}/usr/bin/python"
+        - -m
+        - pip
+        - install
+        - --no-deps
+        - --no-input
+        - --disable-pip-version-check
+        - --root-user-action=ignore
+        - "{{ plume_packages_dir }}/{{ plume_inventree_wheel.filename }}"
+    when: plume_inventree_installed.rc != 0 or (plume_inventree_installed.stdout | trim) != plume_inventree_version
+    register: plume_inventree_install
+
+  - name: "Plume: make the installed inventree module readable by LDAP members"
+    ansible.builtin.shell:
+      cmd: "chmod -R a+rX {{ plume_site_packages }}/inventree*"
+    when: plume_inventree_install is changed
+    changed_when: false
+
+  - name: "Plume: register its Python paths in FreeCAD's site-packages"
+    ansible.builtin.copy:
+      dest: "{{ plume_site_packages }}/plume.pth"
+      owner: root
+      group: root
+      mode: "0644"
+      content: |
+        {{ plume_install_dir }}
+        {{ plume_install_dir }}/freecad/plume
+
+  - name: "Plume: link the checkout into FreeCAD's Mod directory"
+    ansible.builtin.file:
+      src: "{{ plume_install_dir }}"
+      dest: "{{ plume_fc_mod }}/Plume"
+      state: link
+      force: true
+
+  - name: "Plume: verify the addon imports in FreeCAD's Python"
+    ansible.builtin.command:
+      argv:
+        - "{{ plume_fc_root }}/usr/bin/python"
+        - -c
+        - "import svn, inventree.api, pip_system_certs.bootstrap, freecad.plume.utils.plume_svn, freecad.plume.utils.plume_inventree; print('plume imports ok')"
+    environment:
+      PATH_TO_FREECAD_LIBDIR: "{{ plume_fc_root }}/usr/lib"
+      PYTHONDONTWRITEBYTECODE: "1"
+    changed_when: false
+    check_mode: false
