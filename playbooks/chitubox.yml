@@ -1,6 +1,7 @@
 ---
 # Deploy aspontarelli's CHITUBOX printer configuration (the customised
-# AnyCubic Photon S lab profile) to every member home under /vsfs01/home.
+# AnyCubic Photon S and AnyCubic Photon Mono X lab profiles) to every
+# member home under /vsfs01/home.
 #
 # CHITUBOX Basic 2.x keeps per-user printer profiles in
 #   ~/.local/share/chitubox2_0/Conf/MachineConfig/
@@ -22,7 +23,7 @@
 #   ansible-playbook -i hosts playbooks/chitubox.yml -u root -e ansible_become=false \
 #     -e '{"chitu_member_subset": ["zlanger"]}'
 
-- name: Deploy CHITUBOX printer configuration to all members
+- name: Deploy CHITUBOX printer configurations to all members
   hosts: 10.0.0.80
   gather_facts: false
   become: true
@@ -31,23 +32,34 @@
     chitu_home_root: /vsfs01/home
     chitu_source_user: aspontarelli
     chitu_source_config: "{{ chitu_home_root }}/{{ chitu_source_user }}/.local/share/chitubox2_0/Conf/MachineConfig"
+    chitu_profiles:
+      - AnyCubic/7afe7ab3-80e1-4ec4-8298-ca938510d6ca.cfgx  # AnyCubic Photon S
+      - AnyCubic/f90c1e2d-7d3a-4932-9794-0edcd939a250.cfgx  # AnyCubic Photon Mono X
     chitu_member_subdir: .local/share/chitubox2_0/Conf/MachineConfig
     chitu_group: members
     chitu_member_subset: []
 
   tasks:
-    - name: Locate the source CHITUBOX printer configuration
+    - name: Locate the source CHITUBOX printer configurations
       ansible.builtin.stat:
-        path: "{{ chitu_source_config }}/addMachineList.cfgx"
+        path: "{{ chitu_source_config }}/{{ item }}"
+      loop:
+        - addMachineList.cfgx
+        - HistoryList.cfgx
+        - "{{ chitu_profiles[0] }}"
+        - "{{ chitu_profiles[1] }}"
       register: chitu_source_stat
 
-    - name: The source CHITUBOX printer configuration must exist
+    - name: The source CHITUBOX printer configurations must exist
       ansible.builtin.assert:
         that:
-          - chitu_source_stat.stat.exists
-          - chitu_source_stat.stat.isreg
-        fail_msg: "{{ chitu_source_config }}/addMachineList.cfgx is missing; nothing changed."
+          - item.stat.exists
+          - item.stat.isreg
+        fail_msg: "{{ item.item }} is missing from {{ chitu_source_config }}; nothing changed."
         quiet: true
+      loop: "{{ chitu_source_stat.results }}"
+      loop_control:
+        label: "{{ item.item }}"
 
     - name: Discover member accounts with a home under /vsfs01/home
       ansible.builtin.shell:
@@ -78,7 +90,7 @@
       loop_control:
         label: "{{ item }}"
 
-    - name: Copy aspontarelli's CHITUBOX printer configuration into each member home
+    - name: Copy aspontarelli's CHITUBOX printer configurations into each member home
       ansible.builtin.copy:
         src: "{{ chitu_source_config }}/"
         dest: "{{ chitu_home_root }}/{{ item }}/{{ chitu_member_subdir }}/"
