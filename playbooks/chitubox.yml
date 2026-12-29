@@ -1,0 +1,92 @@
+---
+# Deploy aspontarelli's CHITUBOX printer configuration (the customised
+# AnyCubic Photon S lab profile) to every member home under /vsfs01/home.
+#
+# CHITUBOX Basic 2.x keeps per-user printer profiles in
+#   ~/.local/share/chitubox2_0/Conf/MachineConfig/
+# (addMachineList.cfgx, HistoryList.cfgx, AnyCubic/<uuid>.cfgx). The old
+# ~/.config/ChiTuBox tree is the v1.x config and is not used by the
+# installed /vsfs01/opt/CBD CHITUBOX Basic.
+#
+# /vsfs01/home is one NFS export shared by every fleet host, so per-user
+# config changes must run on ONE host; looping over the same shared files
+# on every host would only repeat the work. Only directories that resolve
+# to a real account with `getent passwd` are touched (that also skips
+# stale case-variant directories such as /vsfs01/home/ABright).
+#
+# Usage (root-key form):
+#   ansible-playbook -i hosts playbooks/chitubox.yml -u root -e ansible_become=false
+# Dry run:
+#   ansible-playbook -i hosts playbooks/chitubox.yml -u root -e ansible_become=false --check --diff
+# Single-member test:
+#   ansible-playbook -i hosts playbooks/chitubox.yml -u root -e ansible_become=false \
+#     -e '{"chitu_member_subset": ["zlanger"]}'
+
+- name: Deploy CHITUBOX printer configuration to all members
+  hosts: 10.0.0.80
+  gather_facts: false
+  become: true
+  become_method: su
+  vars:
+    chitu_home_root: /vsfs01/home
+    chitu_source_user: aspontarelli
+    chitu_source_config: "{{ chitu_home_root }}/{{ chitu_source_user }}/.local/share/chitubox2_0/Conf/MachineConfig"
+    chitu_member_subdir: .local/share/chitubox2_0/Conf/MachineConfig
+    chitu_group: members
+    chitu_member_subset: []
+
+  tasks:
+    - name: Locate the source CHITUBOX printer configuration
+      ansible.builtin.stat:
+        path: "{{ chitu_source_config }}/addMachineList.cfgx"
+      register: chitu_source_stat
+
+    - name: The source CHITUBOX printer configuration must exist
+      ansible.builtin.assert:
+        that:
+          - chitu_source_stat.stat.exists
+          - chitu_source_stat.stat.isreg
+        fail_msg: "{{ chitu_source_config }}/addMachineList.cfgx is missing; nothing changed."
+        quiet: true
+
+    - name: Discover member accounts with a home under /vsfs01/home
+      ansible.builtin.shell:
+        cmd: |
+          for d in {{ chitu_home_root }}/*/; do
+            u="$(basename "$d")"
+            if getent passwd "$u" >/dev/null 2>&1; then
+              printf '%s\n' "$u"
+            fi
+          done
+        executable: /bin/bash
+      register: chitu_member_lookup
+      changed_when: false
+      check_mode: false
+
+    - name: Work out the target member list
+      ansible.builtin.set_fact:
+        chitu_members: "{{ chitu_member_subset if (chitu_member_subset | length > 0) else chitu_member_lookup.stdout_lines }}"
+
+    - name: Ensure each member's CHITUBOX MachineConfig directory exists
+      ansible.builtin.file:
+        path: "{{ chitu_home_root }}/{{ item }}/{{ chitu_member_subdir }}"
+        state: directory
+        owner: "{{ item }}"
+        group: "{{ chitu_group }}"
+        mode: "u=rwX,g=rX,o=rX"
+      loop: "{{ chitu_members }}"
+      loop_control:
+        label: "{{ item }}"
+
+    - name: Copy aspontarelli's CHITUBOX printer configuration into each member home
+      ansible.builtin.copy:
+        src: "{{ chitu_source_config }}/"
+        dest: "{{ chitu_home_root }}/{{ item }}/{{ chitu_member_subdir }}/"
+        remote_src: true
+        owner: "{{ item }}"
+        group: "{{ chitu_group }}"
+        mode: "u=rwX,g=rX,o=rX"
+        directory_mode: "0755"
+      loop: "{{ chitu_members }}"
+      loop_control:
+        label: "{{ item }}"
