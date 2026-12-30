@@ -158,7 +158,7 @@
             "blend_mode": "EXACT_PATH",
             "parameter_order": "XYZABCUVWFSIJTQRPDHL",
             "post_job": "",
-            "postamble": "M05\nM9\nG17 G54 G90 G80 G40\nG53 G0 Z0\nM2",
+            "postamble": "M05\nM9\nG17 G54 G90 G80 G40\nG53 G0 Z0\nM2\n",
             "pre_tool_change": "M5\nM9\nG90\nG53 G0 Z0"
         }
     },

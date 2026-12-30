@@ -157,8 +157,8 @@
             "axis_precision": 3,
             "blend_mode": "EXACT_PATH",
             "post_job": "M5\nM9\nG90\nG53 G0 Z0",
-            "postamble": "M05\nG53 G0 Z0   (rapid Z to machine top)\nG17 G54 G90 G80 G40\nM2",
-            "preamble": "G17 G54 G40 G49 G80 G90\n--no-arcs",
+            "postamble": "M05\nG53 G0 Z0   (rapid Z to machine top)\nG17 G54 G90 G80 G40\nM2\n",
+            "preamble": "G17 G54 G40 G49 G80 G90",
             "spindle_decimals": 1
         }
     },

@@ -157,7 +157,7 @@
             "axis_precision": 3,
             "blend_mode": "EXACT_PATH",
             "post_job": "",
-            "postamble": "M05\nM9\nG17 G54 G90 G80 G40\nG91\nG0 Z4.0\nG90\nM2",
+            "postamble": "M05\nM9\nG17 G54 G90 G80 G40\nG91\nG0 Z4.0\nG90\nM2\n",
             "pre_tool_change": "M5\nM9\nG91\nG0 Z4.0\nG90",
             "spindle_decimals": 1
         }

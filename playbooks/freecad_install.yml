@@ -297,12 +297,14 @@
 #   1. the official AppImage is extracted to /opt/<name>.extracted (the AppImage's own mount is
 #      read-only, so nothing can be added to it);
 #   2. a small FreeCAD module, Mod/VS_Machines/Init.py, runs at startup and copies each shared
-#      machine into the user's CamAssets/Machines if they have no file of that name. It never
-#      overwrites a file and never re-adds a machine the user deleted;
+#      machine into the user's CamAssets/Machines if they have no file of that name. It records
+#      the sha256 of every seeded copy in .vs_seeded; when a shared machine changes it refreshes
+#      only copies that still match the recorded hash (never a user-edited file) and never
+#      re-adds a machine the user deleted;
 #   3. /opt/freecad-official points at the extracted AppRun.
 # To add or change a machine: edit the .fcm files in config_files/freecad-machines/machines/ and
 # run:  ansible-playbook -i hosts playbooks/freecad_install.yml --tags freecad_machines
-# A changed machine only reaches users who have not yet received that file name.
+# A changed machine reaches every user who has not edited its file, on their next FreeCAD start.
 # Works from whatever /opt/freecad-official currently points at, so it never upgrades FreeCAD.
 - name: Share FreeCAD CAM machines with all users
   hosts: computer-lab, office, projectors
